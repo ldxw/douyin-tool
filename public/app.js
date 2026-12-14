@@ -27,7 +27,7 @@ const state = {
   liveQuality: '',
   hot: null,
   hotAt: 0,
-  hotLoading: false,
+  hotTask: null,
   lastParseText: '',
   userQuery: '',
   historyModalType: '',
@@ -848,7 +848,9 @@ function renderHot() {
   const data = state.hot;
   const items = data?.items || [];
   if (!items.length) {
-    list.innerHTML = `<li class="hot-empty">${esc(data?.error || '榜单暂时取不到，稍后再试')}</li>`;
+    list.innerHTML = `<li class="hot-empty">${esc(data?.error || '榜单暂时取不到，稍后再试')}
+      ${state.hotTask ? '' : '<div style="margin-top:14px"><button class="btn ghost small" type="button" data-hot-retry>重新加载</button></div>'}
+    </li>`;
   } else {
     list.innerHTML = items.map((it) => {
       const top = it.rank <= 3 ? it.rank : 0;
@@ -863,39 +865,59 @@ function renderHot() {
     }).join('');
   }
   const time = $('#hot-time');
-  if (time) time.textContent = hotClock(data?.fetched_at || data?.updated_at) || '刚刚更新';
+  if (time) {
+    if (state.hotTask) time.textContent = '加载中…';
+    else if (!items.length) time.textContent = '加载失败，点右上角刷新';
+    else time.textContent = hotClock(data?.fetched_at || data?.updated_at) || '刚刚更新';
+  }
+  list.setAttribute('aria-busy', String(!!state.hotTask));
   $('#hot-stale')?.toggleAttribute('hidden', !data?.stale);
 }
 
-async function loadHot({ fresh = false } = {}) {
-  if (state.hotLoading) return;
-  state.hotLoading = true;
-  $('#hot-list')?.setAttribute('aria-busy', 'true');
+/**
+ * 取榜单。同一时刻只允许一个请求（state.hotTask 就是这个 promise），
+ * 刷新按钮、Tab 进入、首屏预取都排在同一队上。之前预取和进入 Tab 两条路
+ * 各自维护标志位，预取先回来把数据填进 state 却又判「已有数据」提前退出，
+ * 视图就一直停在「正在加载…」——这个排队器是根因修复。
+ * prefetch 只负责把数据放进缓存，不弹 toast、不画骨架。
+ */
+function loadHot({ fresh = false, prefetch = false } = {}) {
+  if (state.hotTask) return state.hotTask;
   const btn = $('#hot-refresh');
   btn?.classList.add('spinning');
   btn?.setAttribute('disabled', '');
-  if (!state.hot) renderHotSkeleton();
-  try {
-    const data = await api(`/api/hot?platform=douyin${fresh ? '&fresh=1' : ''}`, { timeout: 12000 });
-    state.hot = data;
-    state.hotAt = Date.now();
-    writeHotCache(data);
-  } catch (err) {
-    if ('FRESH_RATE_LIMITED' === err.code) toast('刚刷新过，60 秒后再试', 'err');
-    else if (!state.hot) state.hot = { items: [], error: err.message };
-    else toast(err.message, 'err');
-  } finally {
-    state.hotLoading = false;
-    btn?.classList.remove('spinning');
-    btn?.removeAttribute('disabled');
-    $('#hot-list')?.setAttribute('aria-busy', 'false');
-    renderHot();
-  }
+  if (!prefetch && !state.hot?.items?.length) renderHotSkeleton();
+  state.hotTask = (async () => {
+    try {
+      const data = await api(`/api/hot?platform=douyin${fresh ? '&fresh=1' : ''}`, { timeout: 12000 });
+      state.hot = data;
+      state.hotAt = Date.now();
+      writeHotCache(data);
+    } catch (err) {
+      if (err.code === 'FRESH_RATE_LIMITED') {
+        if (!prefetch) toast('刚刷新过，60 秒后再试', 'err');
+      } else if (!state.hot?.items?.length) {
+        // 没有可用数据才让错误态顶上去；已有榜单就留着旧的，别把内容清掉。
+        state.hot = { items: [], error: err.message || '榜单暂时取不到', failed: true };
+        if (!prefetch) toast(err.message || '榜单加载失败', 'err');
+      } else if (!prefetch) {
+        toast(err.message || '刷新失败，先看这份榜单', 'err');
+      }
+    } finally {
+      state.hotTask = null;
+      btn?.classList.remove('spinning');
+      btn?.removeAttribute('disabled');
+      renderHot();
+    }
+  })();
+  return state.hotTask;
 }
 
 /** 进入热榜 Tab 才取数据；10 分钟内复用 sessionStorage，切来切去不重复请求。 */
 function ensureHot() {
-  if (state.hot || state.hotLoading) return;
+  // 数据可能来自预取或会话缓存，但视图还没画过——这里必须补一次渲染，
+  // 不能因为 state 里已经有数据就当成「已经画好了」。
+  if (state.hot?.items?.length || state.hotTask) { renderHot(); return; }
   const cachedHit = readHotCache();
   if (cachedHit) {
     state.hot = cachedHit;
@@ -907,18 +929,10 @@ function ensureHot() {
 
 /** 首屏空闲时悄悄预热一次，用户点进来基本是秒开。 */
 function prefetchHot() {
-  if (state.hot || state.hotLoading) return;
+  if (state.hot?.items?.length || state.hotTask) return;
   if (navigator.connection?.saveData) return;
-  const cachedHit = readHotCache();
-  if (cachedHit) { state.hot = cachedHit; return; }
-  api('/api/hot?platform=douyin', { timeout: 12000 })
-    .then((data) => {
-      if (state.hot) return;
-      state.hot = data;
-      state.hotAt = Date.now();
-      writeHotCache(data);
-    })
-    .catch(() => { /* 预热失败静默，等用户真的点进来再说 */ });
+  if (readHotCache()) return;
+  loadHot({ prefetch: true });
 }
 
 async function copyHotWord(word) {
@@ -948,7 +962,8 @@ async function openHotTopic(item) {
     switchView('parse');
     const input = $('#parse-input');
     if (input) input.value = url;
-    await loadAweme(t.aweme_id, url, 'douyin');
+    // 接口顺带把作品详情一起返回了，命中时直接渲染，省掉一次往返。
+    await loadAweme(t.aweme_id, url, 'douyin', t.data || null);
     toast(`来自热榜 · ${item.dataset.hotWord || ''}`.trim(), 'ok');
   } catch (err) {
     toast(err.code === 'HOT_TOPIC_EMPTY' || err.code === 'HOT_AC_EXPIRED'
@@ -968,6 +983,11 @@ async function openHotTopic(item) {
 function bindHot() {
   $('#hot-refresh')?.addEventListener('click', () => loadHot({ fresh: true }));
   $('#hot-list')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-hot-retry]')) {
+      e.preventDefault();
+      loadHot({ fresh: true });
+      return;
+    }
     const copy = e.target.closest('[data-hot-copy]');
     if (copy) {
       e.preventDefault();
@@ -1931,7 +1951,7 @@ function loadHls() {
   if (hlsPromise) return hlsPromise;
   hlsPromise = new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = '/assets/hls.min.js?v=1.5.20';
+    s.src = '/assets/hls.min.js';
     s.async = true;
     const fail = () => { hlsPromise = null; reject(new Error('播放器加载失败')); };
     s.onload = () => {
@@ -2372,8 +2392,12 @@ document.addEventListener('click', async (e) => {
   if (has('batchClear')) { state.selected.clear(); renderPosts(); return; }
   if (has('batchLinks')) { buildBatchLinks(); return; }
   if (has('batchExport')) {
-    await buildBatchLinks();
-    if (state.batchLinks?.length) downloadText('douyin-links.txt', batchText());
+    try {
+      await buildBatchLinks();
+      if (state.batchLinks?.length) downloadText('douyin-links.txt', batchText());
+    } catch (err) {
+      toast(err.message || '批量链接生成失败', 'err');
+    }
     return;
   }
   if (ds.openBatch !== undefined) {

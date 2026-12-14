@@ -296,7 +296,8 @@ async function handleApi(request, env, ctx) {
     if (!/^\d{8,}$/.test(id)) return json({ error: '作品 ID 不正确' }, 400);
     const cursor = intParam(url, 'cursor', 0);
     const count = Math.min(50, Math.max(1, intParam(url, 'count', 20)));
-    const data = await readThrough(ctx, `comments:${id}:${cursor}:${count}`, 300, () => getComments(id, cursor, count));
+    // fresh=1 是评论区的「刷新」：跳过缓存直取上游，否则按 300 秒缓存复用。
+    const data = await readThrough(ctx, `comments:${id}:${cursor}:${count}`, 300, () => getComments(id, cursor, count), url.searchParams.get('fresh') === '1');
     return json(data);
   }
 
@@ -327,7 +328,7 @@ async function handleApi(request, env, ctx) {
     if (!/^MS4wLjABAAAA[A-Za-z0-9_-]+$/.test(sec)) return json({ error: '用户参数不正确' }, 400);
     const cursor = intParam(url, 'cursor', 0);
     const count = Math.min(30, Math.max(1, intParam(url, 'count', 18)));
-    const data = await readThrough(ctx, `posts:${sec}:${cursor}:${count}`, 300, () => getUserPosts(sec, cursor, count));
+    const data = await readThrough(ctx, `posts:${sec}:${cursor}:${count}`, 300, () => getUserPosts(sec, cursor, count), url.searchParams.get('fresh') === '1');
     return json(data);
   }
 
@@ -419,10 +420,14 @@ async function handleApi(request, env, ctx) {
     const sid = (url.searchParams.get('sentence_id') || '').trim();
     if (!/^\d{6,20}$/.test(sid)) return json({ error: '热点参数不正确' }, 400);
     // 热点一天内几乎不变，映射缓存半小时；换榜后最坏多等一次上游。
-    const data = await readThrough(ctx, `hot:topic:${sid}`, 1800, () => getHotTopicVideo(sid, {
+    const mapping = await readThrough(ctx, `hot:topic:${sid}`, 1800, () => getHotTopicVideo(sid, {
       cookie: env.HOT_AC_COOKIE || acCookie(HOT_AC),
     }));
-    return json(data, 200, { 'cache-control': 'public, max-age=300, s-maxage=1800' });
+    // 顺手把作品详情一起带上：前端就不用再打一次 /api/aweme，点击少一次往返。
+    // 详情取不到不影响映射本身，前端会自己补请求。
+    const data = await readThrough(ctx, `aweme:v2:${mapping.aweme_id}`, 600, () => getAweme(mapping.aweme_id))
+      .catch(() => null);
+    return json({ ...mapping, data }, 200, { 'cache-control': 'public, max-age=300, s-maxage=1800' });
   }
 
   return json({ error: 'Not Found' }, 404);

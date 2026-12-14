@@ -111,6 +111,9 @@ ok('hot topic cached',
 const hotTopicBad = await get('/api/hot/topic?sentence_id=abc');
 ok('hot topic param guard', hotTopicBad.res.status === 400, `HTTP ${hotTopicBad.res.status}`);
 
+const cmtFresh = await get(`/api/comments?id=${VIDEO}&cursor=0&count=20&fresh=1`);
+ok('comments fresh bypass', cmtFresh.res.ok && Array.isArray(cmtFresh.data?.comments), `${cmtFresh.ms}ms`);
+
 const hotBadPlatform = await get('/api/hot?platform=kuaishou');
 ok('hot platform guard', hotBadPlatform.res.status === 400, `HTTP ${hotBadPlatform.res.status}`);
 
