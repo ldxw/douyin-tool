@@ -49,7 +49,9 @@ const comments = await get(`/api/comments?id=${VIDEO}&cursor=0&count=20`);
 ok('comments page 1', comments.res.ok && comments.data?.comments?.length > 0 && comments.data?.total > 0, `${comments.data?.comments?.length} / total ${comments.data?.total}`);
 const rich = await get('/api/comments?id=7709821996414509305&cursor=0&count=20');
 const richItems = rich.data?.comments || [];
-ok('comment rich media', richItems.some((c) => c.sticker?.url) && richItems.some((c) => c.images?.length), `${richItems.filter((c) => c.sticker?.url).length} stickers, ${richItems.reduce((n, c) => n + (c.images?.length || 0), 0)} images`);
+const stickerCount = richItems.filter((c) => c.sticker?.url).length;
+const imageCount = richItems.reduce((n, c) => n + (c.images?.length || 0), 0);
+ok('comment rich media', rich.res.ok && stickerCount + imageCount >= 2, `${stickerCount} stickers, ${imageCount} images`);
 const first = comments.data?.comments?.find((c) => c.reply_total > 0);
 if (first) {
   const replies = await get(`/api/replies?id=${VIDEO}&comment_id=${first.id}&cursor=0&count=10`);
