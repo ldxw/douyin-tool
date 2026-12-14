@@ -229,6 +229,56 @@ function fmtBytes(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 let downloadProgressHideTimer = null;
+
+/* ------------------------------------------------------------------ */
+/* One active download job. The card's 暂停 / 取消 act on this object, */
+/* so the download loop stays a plain sequential reader.              */
+/* ------------------------------------------------------------------ */
+let dlJob = null;
+let dlBatchCanceled = false;
+const DL_IDLE_ABORT = 30000;
+
+function dlSyncControls() {
+  const panel = $('#download-progress');
+  if (!panel) return;
+  const job = dlJob;
+  panel.classList.toggle('paused', !!job?.paused);
+  const pause = $('#dp-pause');
+  const cancel = $('#dp-cancel');
+  if (pause) {
+    pause.hidden = !job || !job.canPause;
+    pause.textContent = job?.paused ? '继续' : '暂停';
+  }
+  if (cancel) cancel.hidden = !job;
+}
+
+function dlTogglePause() {
+  const job = dlJob;
+  if (!job || !job.canPause || job.canceled) return;
+  job.paused = !job.paused;
+  if (job.paused) {
+    // A paused download must not trip the idle abort: the browser has stopped
+    // asking for bytes, which looks exactly like a dead connection.
+    job.clearIdle();
+    const pct = job.total ? Math.round(job.received / job.total * 100) : null;
+    $('#dp-meta').textContent = `${pct === null ? '' : `${pct}% · `}${fmtBytes(job.received)} · 已暂停，点「继续」接着下`;
+  } else {
+    downloadProgressSet(job.received, job.total);
+    job.armIdle();
+    if (job.resume) { const wake = job.resume; job.resume = null; wake(); }
+  }
+  dlSyncControls();
+}
+
+function dlCancel() {
+  const job = dlJob;
+  dlBatchCanceled = true;
+  if (!job) return;
+  job.canceled = true;
+  if (job.resume) { const wake = job.resume; job.resume = null; wake(); }
+  job.controller.abort();
+}
+
 function downloadProgressShow(name, stage = '连接平台 CDN…') {
   const panel = $('#download-progress');
   if (!panel) return;
@@ -240,6 +290,7 @@ function downloadProgressShow(name, stage = '连接平台 CDN…') {
   $('#dp-pct').textContent = '';
   $('#dp-meta').textContent = stage;
   $('#dp-bar').style.width = '0%';
+  dlSyncControls();
   requestAnimationFrame(() => panel.classList.add('show'));
 }
 function downloadProgressSet(received, total) {
@@ -259,11 +310,11 @@ function downloadProgressFinish(ok, message = '') {
   const panel = $('#download-progress');
   if (!panel) return;
   if (!ok) {
-    panel.classList.remove('show');
+    panel.classList.remove('show', 'paused');
     panel.hidden = true;
     return;
   }
-  panel.classList.remove('indeterminate');
+  panel.classList.remove('indeterminate', 'paused');
   $('#dp-bar').style.width = '100%';
   $('#dp-pct').textContent = '100%';
   $('#dp-meta').textContent = message || '已开始保存';
@@ -272,27 +323,37 @@ function downloadProgressFinish(ok, message = '') {
     panel.hidden = true;
   }, 1800);
 }
-async function downloadMedia(url, filename, btn = null, { quiet = false, resolve = null, stage = '' } = {}) {
+
+async function downloadMedia(url, filename, btn = null, { quiet = false, resolve = null, stage = '', pauseable = null } = {}) {
   if (!url && !resolve) { toast('没有可用的下载地址', 'err'); return false; }
   const target = safeFileName(filename, 'douyin-media');
+  // A 300 KB image finishes before a pause could ever matter; only long media
+  // streams get the control.
+  const canPause = pauseable === null ? !/\.(jpe?g|png|webp|gif|avif)$/i.test(target) : pauseable;
+  const controller = new AbortController();
+  let idleTimer = null;
+  const job = {
+    controller, canceled: false, paused: false, resume: null,
+    canPause, received: 0, total: 0,
+    armIdle() {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => controller.abort(), DL_IDLE_ABORT);
+    },
+    clearIdle() { clearTimeout(idleTimer); idleTimer = null; },
+  };
+  dlJob = job;
   downloadButtonStart(btn);
   downloadProgressShow(target, stage || (resolve ? '解析视频直链…' : undefined));
-  // Abort only when the CDN stops sending data for a while; a slow but alive
-  // download of a large video should not be cut off by a total-time limit.
-  const controller = new AbortController();
-  let idleTimer = setTimeout(() => controller.abort(), 30000);
-  const touch = () => {
-    clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => controller.abort(), 30000);
-  };
+  job.armIdle();
   try {
     const source = resolve ? await resolve() : url;
     const res = await fetch(source, { mode: 'cors', credentials: 'omit', cache: 'no-store', signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const total = Number(res.headers.get('content-length') || 0);
+    job.total = total;
     const type = res.headers.get('content-type') || 'application/octet-stream';
     downloadProgressSet(0, total);
-    touch();
+    job.armIdle();
     let blob;
     if (res.body?.getReader) {
       const reader = res.body.getReader();
@@ -300,12 +361,21 @@ async function downloadMedia(url, filename, btn = null, { quiet = false, resolve
       let received = 0;
       let last = 0;
       for (;;) {
+        if (job.canceled) throw new DOMException('canceled', 'AbortError');
+        // Pausing simply stops pulling: the stream applies backpressure and the
+        // network settles instead of buffering the whole file in memory.
+        if (job.paused) {
+          job.clearIdle();
+          await new Promise((wake) => { job.resume = wake; });
+          job.armIdle();
+        }
         const { done, value } = await reader.read();
-        touch();
+        job.armIdle();
         if (done) break;
         if (value?.length) {
           chunks.push(value);
           received += value.length;
+          job.received = received;
           if (performance.now() - last > 240) {
             if (total) downloadButtonProgress(btn, Math.round(received / total * 100));
             downloadProgressSet(received, total);
@@ -332,22 +402,36 @@ async function downloadMedia(url, filename, btn = null, { quiet = false, resolve
     return true;
   } catch (err) {
     downloadProgressFinish(false);
+    if (job.canceled) {
+      if (!quiet) toast('已取消下载', 'ok');
+      return false;
+    }
     const message = err?.name === 'AbortError' ? '下载超时（30 秒无数据），请重试' : err.message;
     if (!quiet) toast(`下载失败：${message}`, 'err');
     return false;
   } finally {
-    clearTimeout(idleTimer);
+    job.clearIdle();
+    if (dlJob === job) dlJob = null;
+    dlSyncControls();
     downloadButtonEnd(btn);
   }
 }
 async function downloadMany(urls, baseName = 'douyin', btn = null) {
   const list = (urls || []).filter(Boolean);
   if (!list.length) { toast('没有可下载的图片', 'err'); return; }
+  dlBatchCanceled = false;
   let ok = 0;
-  for (let i = 0; i < list.length; i++) {
-    const okOne = await downloadMedia(list[i], `${baseName}-${i + 1}.jpg`, btn, { quiet: true });
+  let done = 0;
+  for (; done < list.length; done++) {
+    if (dlBatchCanceled) break;
+    const okOne = await downloadMedia(list[done], `${baseName}-${done + 1}.jpg`, btn, { quiet: true, pauseable: false });
     if (okOne) ok += 1;
-    if (i < list.length - 1) await new Promise((resolve) => setTimeout(resolve, 420));
+    if (done < list.length - 1) await new Promise((resolve) => setTimeout(resolve, 420));
+  }
+  if (dlBatchCanceled) {
+    toast(`已取消，剩余 ${Math.max(0, list.length - done)} 张未下载`, 'ok');
+    downloadProgressFinish(false);
+    return;
   }
   if (ok) {
     downloadProgressFinish(true, `已开始保存 ${ok} 张图片${ok < list.length ? `，${list.length - ok} 张失败` : ''}`);
@@ -1930,6 +2014,8 @@ function bindInputs() {
   $('#parse-input')?.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); doParse(); }
   });
+  $('#dp-pause')?.addEventListener('click', dlTogglePause);
+  $('#dp-cancel')?.addEventListener('click', dlCancel);
   $('#user-btn')?.addEventListener('click', () => {
     const q = $('#user-input').value.trim();
     if (!q) { toast('输入抖音号，或粘贴快手主页链接', 'err'); return; }
