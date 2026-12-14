@@ -1,0 +1,106 @@
+name: API health check
+
+on:
+  schedule:
+    # Every 6 hours, offset from the top of the hour to avoid peak load.
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  actions: read
+
+concurrency:
+  group: api-health-check
+  cancel-in-progress: true
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run production API health checks
+        id: health
+        continue-on-error: true
+        env:
+          BASE_URL: ${{ vars.DEPLOY_URL || 'https://dytool.cc.cd' }}
+          HEALTH_VIDEO: ${{ vars.HEALTH_VIDEO }}
+          HEALTH_IMAGE: ${{ vars.HEALTH_IMAGE }}
+          HEALTH_USER: ${{ vars.HEALTH_USER }}
+          HEALTH_LIVE_RID: ${{ vars.HEALTH_LIVE_RID }}
+        run: node scripts/check-health.mjs
+
+      - name: Upload health report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: health-report
+          path: health-report.md
+          if-no-files-found: warn
+
+      - name: Create or update failure issue
+        if: steps.health.outcome == 'failure'
+        uses: actions/github-script@v7
+        env:
+          REPORT_PATH: health-report.md
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TARGET_URL: ${{ vars.DEPLOY_URL || 'https://dytool.cc.cd' }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const title = 'API 健康检查失败｜小黄鸭工具站';
+            const report = fs.existsSync(process.env.REPORT_PATH)
+              ? fs.readFileSync(process.env.REPORT_PATH, 'utf8').slice(0, 50000)
+              : '健康检查报告未生成。';
+            const open = await github.rest.issues.listForRepo({
+              owner, repo, state: 'open', per_page: 100,
+            });
+            const existing = open.data.find((issue) => issue.title === title && !issue.pull_request);
+            const body = [
+              '自动健康检查未通过，可能是线上 Worker 不可达、抖音接口变化，或仓库未配置 `DEPLOY_URL`。',
+              '',
+              `- 目标：${process.env.TARGET_URL || 'https://dytool.cc.cd'}`,
+              `- 本次运行：${process.env.RUN_URL}`,
+              '',
+              '<details><summary>完整检查报告</summary>',
+              '',
+              report,
+              '',
+              '</details>',
+            ].join('\n');
+            if (existing) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body });
+              console.log(`Updated existing issue #${existing.number}`);
+            } else {
+              const created = await github.rest.issues.create({ owner, repo, title, body });
+              console.log(`Created issue #${created.data.number}`);
+            }
+
+      - name: Close issue after recovery
+        if: steps.health.outcome == 'success'
+        uses: actions/github-script@v7
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const title = 'API 健康检查失败｜小黄鸭工具站';
+            const open = await github.rest.issues.listForRepo({
+              owner, repo, state: 'open', per_page: 100,
+            });
+            const issue = open.data.find((item) => item.title === title && !item.pull_request);
+            if (!issue) return;
+            await github.rest.issues.createComment({
+              owner, repo, issue_number: issue.number,
+              body: `健康检查已恢复正常，自动关闭。\n\n本次运行：${process.env.RUN_URL}`,
+            });
+            await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });
+            console.log(`Closed recovered issue #${issue.number}`);

@@ -1,0 +1,2027 @@
+/* 小黄鸭工具站 front-end — no framework, no build step. */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+const state = {
+  view: 'parse',
+  aweme: null,
+  comments: { cursor: 0, hasMore: false, total: 0, loading: false, items: [] },
+  replies: {},
+  user: null,
+  posts: [],
+  postsCursor: 0,
+  postsHasMore: false,
+  postsLoading: false,
+  postsReq: 0,
+  postsFilter: 'all',
+  selected: new Set(),
+  commentsReq: 0,
+  live: null,
+  liveMessages: [],
+  liveFilter: 'all',
+  liveCursor: '',
+  liveExt: '',
+  liveTimer: null,
+  liveErrors: 0,
+  hls: null,
+  liveQuality: '',
+  lastParseText: '',
+  userQuery: '',
+  historyModalType: '',
+};
+
+const ICON = {
+  download: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 17.5v1.2c0 1.3 1 2.3 2.3 2.3h9.4c1.3 0 2.3-1 2.3-2.3v-1.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none"><rect x="8" y="8" width="12" height="13" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v9A2.5 2.5 0 0 0 6.5 18H8" stroke="currentColor" stroke-width="1.7"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="none"><path d="M8 5.5v13l11-6.5-11-6.5Z" fill="currentColor"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="4.5" width="17" height="15" rx="3" stroke="currentColor" stroke-width="1.7"/><circle cx="9" cy="10" r="1.7" fill="currentColor"/><path d="m5 18 5-5 3 3 2.5-2.5 3.5 3.5" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+  video: '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5.5" width="12.5" height="13" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="m15.5 10 5-2.5v9l-5-2.5" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+  comment: '<svg viewBox="0 0 24 24" fill="none"><path d="M4.5 6.5A2.5 2.5 0 0 1 7 4h10a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 17 16H9l-4.5 4v-4.2A2.5 2.5 0 0 1 4.5 13V6.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+  heart: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 20s-7-4.4-7-9.2A4 4 0 0 1 12 7.6 4 4 0 0 1 19 10.8C19 15.6 12 20 12 20Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+  star: '<svg viewBox="0 0 24 24" fill="none"><path d="m12 3.8 2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8L12 3.8Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>',
+  share: '<svg viewBox="0 0 24 24" fill="none"><circle cx="6" cy="12" r="2.3" stroke="currentColor" stroke-width="1.7"/><circle cx="18" cy="6" r="2.3" stroke="currentColor" stroke-width="1.7"/><circle cx="18" cy="18" r="2.3" stroke="currentColor" stroke-width="1.7"/><path d="m8.2 10.8 7.6-3.7M8.2 13.2l7.6 3.7" stroke="currentColor" stroke-width="1.7"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" fill="none"><path d="M3.5 12s3-5.5 8.5-5.5S20.5 12 20.5 12s-3 5.5-8.5 5.5S3.5 12 3.5 12Z" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2.6" stroke="currentColor" stroke-width="1.7"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none"><path d="m5 12.5 4.2 4.2L19 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  chevron: '<svg viewBox="0 0 24 24" fill="none"><path d="m7 9.5 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  link: '<svg viewBox="0 0 24 24" fill="none"><path d="M10 14a4 4 0 0 1 0-5.7l2-2a4 4 0 0 1 5.7 5.7l-1.2 1.2M14 10a4 4 0 0 1 0 5.7l-2 2A4 4 0 0 1 6.3 12l1.2-1.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+  music: '<svg viewBox="0 0 24 24" fill="none"><path d="M9 18V6.5l10-2v11" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="6.5" cy="18" r="2.6" stroke="currentColor" stroke-width="1.7"/><circle cx="16.5" cy="15.5" r="2.6" stroke="currentColor" stroke-width="1.7"/></svg>',
+  users: '<svg viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8.5" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M3.8 19c.4-3.2 2.4-5 5.2-5s4.8 1.8 5.2 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="17" cy="9.5" r="2.2" stroke="currentColor" stroke-width="1.6"/><path d="M16 14.6c2.5 0 4.1 1.5 4.4 4.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24" fill="none"><path d="M20 11a8 8 0 0 0-14.5-4M4 13a8 8 0 0 0 14.5 4M5.5 4v4.5H10M18.5 20v-4.5H14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+};
+
+const FALLBACK_AVATAR = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#eceff3"/><circle cx="32" cy="26" r="11" fill="#98a2b3"/><path d="M10 60c1.5-13 10-20 22-20s20.5 7 22 20" fill="#98a2b3"/></svg>');
+const FALLBACK_COVER = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 160"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe3ea"/><stop offset="1" stop-color="#e9f6f8"/></linearGradient></defs><rect width="120" height="160" fill="url(#g)"/><circle cx="60" cy="72" r="24" fill="#fe2c55" opacity=".35"/><path d="M56 58v28l24-14-24-14Z" fill="#fff"/></svg>');
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => {
+  const v = Number(n) || 0;
+  if (v >= 100000000) return `${(v / 100000000).toFixed(v >= 1000000000 ? 0 : 1).replace(/\.0$/, '')}亿`;
+  if (v >= 10000) return `${(v / 10000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, '')}w`;
+  return String(v);
+};
+const fmtDuration = (ms) => {
+  const s = Math.round((Number(ms) || 0) / 1000);
+  if (!s) return '';
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+};
+const fmtTime = (ts) => {
+  const n = Number(ts) || 0;
+  if (!n) return '';
+  const d = new Date(n * 1000);
+  const diff = Date.now() / 1000 - n;
+  if (diff >= 0 && diff < 60) return '刚刚';
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+  if (diff < 86400 * 7) return `${Math.floor(diff / 86400)} 天前`;
+  const p = (x) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+const avatarFallback = (name = '?') => {
+  const ch = esc(String(name || '?').trim().slice(0, 1));
+  return `<span class="avatar s34" style="display:grid;place-items:center;background:linear-gradient(135deg,#fe2c55,#ff7b5c);color:#fff;font-weight:700">${ch}</span>`;
+};
+const avatarTag = (url, name, cls = 's34') => url
+  ? `<img class="avatar ${cls}" src="${esc(url)}" alt="${esc(name)}" loading="lazy" referrerpolicy="no-referrer" data-fallback="${FALLBACK_AVATAR}">`
+  : avatarFallback(name);
+
+let toastTimer = null;
+function toast(msg, type = '') {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.className = `toast show ${type}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = 'toast'; }, 2600);
+}
+
+async function copyText(text) {
+  if (!text) { toast('没有可复制的内容', 'err'); return; }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('已复制到剪贴板', 'ok');
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); toast('已复制到剪贴板', 'ok'); }
+    catch { toast('复制失败，请手动选择链接', 'err'); }
+    ta.remove();
+  }
+}
+
+/* ================= progress & download ================= */
+let loadingDepth = 0;
+let progressDoneTimer = null;
+function beginLoading() {
+  loadingDepth += 1;
+  clearTimeout(progressDoneTimer);
+  const line = $('#progress-line');
+  if (!line) return;
+  line.hidden = false;
+  line.classList.remove('done');
+}
+function endLoading() {
+  loadingDepth = Math.max(0, loadingDepth - 1);
+  if (loadingDepth) return;
+  const line = $('#progress-line');
+  if (!line) return;
+  line.classList.add('done');
+  progressDoneTimer = setTimeout(() => {
+    line.hidden = true;
+    line.classList.remove('done');
+  }, 360);
+}
+function setButtonLoading(btn, on, label = '处理中…') {
+  if (!btn) return;
+  if (on) {
+    if (!btn.dataset.idleHtml) btn.dataset.idleHtml = btn.innerHTML;
+    btn.dataset.wasDisabled = btn.disabled ? '1' : '0';
+    btn.disabled = true;
+    btn.classList.add('is-loading');
+    btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span>${esc(label)}`;
+  } else {
+    btn.disabled = btn.dataset.wasDisabled === '1';
+    btn.classList.remove('is-loading');
+    if (btn.dataset.idleHtml) btn.innerHTML = btn.dataset.idleHtml;
+    delete btn.dataset.idleHtml;
+    delete btn.dataset.wasDisabled;
+  }
+}
+// Count by code point so a cap never splits an emoji / surrogate pair.
+function clampText(value, max) {
+  const chars = Array.from(String(value || ''));
+  return chars.length > max ? chars.slice(0, max).join('') : chars.join('');
+}
+function safeFileName(name, fallback = 'douyin-media') {
+  const clean = clampText(String(name || '').replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-').replace(/\s+/g, ' ').trim(), 80).trim();
+  return clean || fallback;
+}
+function awemeFileBase(a) {
+  // Prefer the work title so video / cover / audio / images from the same
+  // post sort together in Downloads. Drop the # marker (keep the words) and
+  // collapse whitespace; fall back to the short id when the caption is empty.
+  const title = String(a?.desc || '')
+    .replace(/#/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return safeFileName(clampText(title, 80) || `douyin-${a?.id || 'media'}`, 'douyin-media');
+}
+function qualityFileName(base, q) {
+  const res = String(q?.resolution || '').replace(/\s+/g, '');
+  const suffix = res ? (/p$/i.test(res) ? res : `${res}p`) : 'video';
+  return `${base}-${suffix}.mp4`;
+}
+function downloadButtonStart(btn) {
+  if (!btn) return null;
+  const compact = !!btn.matches?.('.icon-btn, .img-mini-btn');
+  if (!compact && !btn.dataset.dlHtml) {
+    btn.dataset.dlHtml = btn.innerHTML;
+    btn.dataset.dlDisabled = btn.disabled ? '1' : '0';
+  }
+  btn.dataset.dlDisabled = btn.disabled ? '1' : '0';
+  btn.disabled = true;
+  btn.classList.add('is-loading');
+  if (compact) {
+    // Keep the round icon button's geometry; the global progress card
+    // already shows the percentage, so don't squeeze text into the icon.
+    if (!btn.dataset.dlHtml) btn.dataset.dlHtml = btn.innerHTML;
+    btn.classList.add('is-icon-loading');
+    btn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span>';
+    btn.dataset.dlCompact = '1';
+  } else {
+    btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span class="dl-text">下载中</span>`;
+  }
+  return btn;
+}
+function downloadButtonProgress(btn, pct) {
+  const label = btn?.querySelector('.dl-text');
+  if (label) label.textContent = pct ? `${pct}%` : '下载中';
+}
+function downloadButtonEnd(btn) {
+  if (!btn) return;
+  btn.disabled = btn.dataset.dlDisabled === '1';
+  btn.classList.remove('is-loading', 'is-icon-loading');
+  if (btn.dataset.dlHtml) btn.innerHTML = btn.dataset.dlHtml;
+  delete btn.dataset.dlHtml;
+  delete btn.dataset.dlDisabled;
+  delete btn.dataset.dlCompact;
+}
+function fmtBytes(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+let downloadProgressHideTimer = null;
+function downloadProgressShow(name, stage = '连接抖音 CDN…') {
+  const panel = $('#download-progress');
+  if (!panel) return;
+  clearTimeout(downloadProgressHideTimer);
+  panel.hidden = false;
+  panel.classList.add('indeterminate');
+  panel.classList.add('show');
+  $('#dp-name').textContent = `正在下载：${name}`;
+  $('#dp-pct').textContent = '';
+  $('#dp-meta').textContent = stage;
+  $('#dp-bar').style.width = '0%';
+  requestAnimationFrame(() => panel.classList.add('show'));
+}
+function downloadProgressSet(received, total) {
+  const panel = $('#download-progress');
+  if (!panel || panel.hidden) return;
+  const bar = $('#dp-bar');
+  const pct = total ? Math.min(100, Math.round(received / total * 100)) : null;
+  panel.classList.toggle('indeterminate', pct === null);
+  bar.style.width = pct === null ? '' : `${pct}%`;
+  $('#dp-pct').textContent = pct === null ? '' : `${pct}%`;
+  const large = total > 120 * 1024 * 1024;
+  $('#dp-meta').textContent = total
+    ? `${fmtBytes(received)} / ${fmtBytes(total)}${large ? ' · 大文件需缓存完成后保存' : ''}`
+    : `已接收 ${fmtBytes(received)}`;
+}
+function downloadProgressFinish(ok, message = '') {
+  const panel = $('#download-progress');
+  if (!panel) return;
+  if (!ok) {
+    panel.classList.remove('show');
+    panel.hidden = true;
+    return;
+  }
+  panel.classList.remove('indeterminate');
+  $('#dp-bar').style.width = '100%';
+  $('#dp-pct').textContent = '100%';
+  $('#dp-meta').textContent = message || '已开始保存';
+  downloadProgressHideTimer = setTimeout(() => {
+    panel.classList.remove('show');
+    panel.hidden = true;
+  }, 1800);
+}
+async function downloadMedia(url, filename, btn = null, { quiet = false, resolve = null, stage = '' } = {}) {
+  if (!url && !resolve) { toast('没有可用的下载地址', 'err'); return false; }
+  const target = safeFileName(filename, 'douyin-media');
+  downloadButtonStart(btn);
+  downloadProgressShow(target, stage || (resolve ? '解析视频直链…' : undefined));
+  // Abort only when the CDN stops sending data for a while; a slow but alive
+  // download of a large video should not be cut off by a total-time limit.
+  const controller = new AbortController();
+  let idleTimer = setTimeout(() => controller.abort(), 30000);
+  const touch = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(), 30000);
+  };
+  try {
+    const source = resolve ? await resolve() : url;
+    const res = await fetch(source, { mode: 'cors', credentials: 'omit', cache: 'no-store', signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const total = Number(res.headers.get('content-length') || 0);
+    const type = res.headers.get('content-type') || 'application/octet-stream';
+    downloadProgressSet(0, total);
+    touch();
+    let blob;
+    if (res.body?.getReader) {
+      const reader = res.body.getReader();
+      const chunks = [];
+      let received = 0;
+      let last = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        touch();
+        if (done) break;
+        if (value?.length) {
+          chunks.push(value);
+          received += value.length;
+          if (performance.now() - last > 240) {
+            if (total) downloadButtonProgress(btn, Math.round(received / total * 100));
+            downloadProgressSet(received, total);
+            last = performance.now();
+          }
+        }
+      }
+      blob = new Blob(chunks, { type });
+    } else {
+      blob = await res.blob();
+    }
+    if (!blob.size) throw new Error('文件为空');
+    downloadProgressSet(total || blob.size, total || blob.size);
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = target;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 8000);
+    downloadProgressFinish(true, '已开始保存到本地');
+    return true;
+  } catch (err) {
+    downloadProgressFinish(false);
+    const message = err?.name === 'AbortError' ? '下载超时（30 秒无数据），请重试' : err.message;
+    if (!quiet) toast(`下载失败：${message}`, 'err');
+    return false;
+  } finally {
+    clearTimeout(idleTimer);
+    downloadButtonEnd(btn);
+  }
+}
+async function downloadMany(urls, baseName = 'douyin', btn = null) {
+  const list = (urls || []).filter(Boolean);
+  if (!list.length) { toast('没有可下载的图片', 'err'); return; }
+  let ok = 0;
+  for (let i = 0; i < list.length; i++) {
+    const okOne = await downloadMedia(list[i], `${baseName}-${i + 1}.jpg`, btn, { quiet: true });
+    if (okOne) ok += 1;
+    if (i < list.length - 1) await new Promise((resolve) => setTimeout(resolve, 420));
+  }
+  if (ok) {
+    downloadProgressFinish(true, `已开始保存 ${ok} 张图片${ok < list.length ? `，${list.length - ok} 张失败` : ''}`);
+  } else {
+    downloadProgressFinish(false);
+    toast('图片下载失败', 'err');
+  }
+}
+function openDirect(url, name = '', btn = null) {
+  if (!url) { toast('没有可用的直链', 'err'); return; }
+  if (name) return downloadMedia(url, name, btn);
+  const a = document.createElement('a');
+  a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  toast('已打开抖音 CDN 直链，可右键 / 长按保存', 'ok');
+}
+
+async function api(path, opts = {}) {
+  const { timeout = 45000, ...rest } = opts;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const res = await fetch(path, { credentials: 'same-origin', signal: controller.signal, ...rest });
+    let data = null;
+    try { data = await res.json(); } catch { /* non-json */ }
+    if (!res.ok) {
+      const err = new Error(data?.error || `请求失败（${res.status}）`);
+      err.code = data?.code || 'HTTP_ERROR';
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      const timeoutError = new Error('请求超时，请检查网络后重试');
+      timeoutError.code = 'TIMEOUT';
+      throw timeoutError;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function showError(el, msg) {
+  if (!el) return;
+  el.textContent = msg;
+  el.hidden = !msg;
+}
+
+/* ================= local history ================= */
+const HISTORY_KEY = 'dy-history-v1';
+const HISTORY_MAX = 48;
+const HISTORY_KIND = { parse: '作品', user: '账号', live: '直播' };
+
+function readHistoryStore() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && HISTORY_KIND[item.type] && typeof item.value === 'string' && item.value.trim())
+      .map((item) => ({
+        type: item.type,
+        value: item.value.trim(),
+        label: String(item.label || '').slice(0, 48),
+        sub: String(item.sub || '').slice(0, 80),
+        ts: Number(item.ts) || 0,
+      }))
+      .slice(0, HISTORY_MAX);
+  } catch { return []; }
+}
+let historyStore = readHistoryStore();
+
+function saveHistoryStore() {
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(historyStore)); } catch { /* storage disabled */ }
+}
+function historyId(type, value) { return `${type}:${value}`; }
+function historyFind(id) { return historyStore.find((item) => historyId(item.type, item.value) === id); }
+function historyFor(type) { return historyStore.filter((item) => item.type === type); }
+function historyShort(value, max = 28) {
+  const s = String(value || '').replace(/\s+/g, ' ').trim();
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+function historyAdd({ type, value, label, sub = '' }) {
+  value = String(value || '').trim();
+  if (!HISTORY_KIND[type] || !value) return;
+  const id = historyId(type, value);
+  historyStore = historyStore.filter((item) => historyId(item.type, item.value) !== id);
+  historyStore.unshift({
+    type, value, label: String(label || value).slice(0, 48),
+    sub: String(sub || '').slice(0, 80), ts: Date.now(),
+  });
+  historyStore = historyStore.slice(0, HISTORY_MAX);
+  saveHistoryStore();
+  renderHistory();
+}
+function historyUpdate(type, value, patch = {}) {
+  const item = historyStore.find((x) => x.type === type && x.value === value);
+  if (!item) return;
+  Object.assign(item, patch);
+  item.label = String(item.label || item.value).slice(0, 48);
+  item.sub = String(item.sub || '').slice(0, 80);
+  saveHistoryStore();
+  renderHistory();
+}
+function historyRemove(id) {
+  historyStore = historyStore.filter((item) => historyId(item.type, item.value) !== id);
+  saveHistoryStore();
+  renderHistory();
+  if (state.historyModalType) {
+    if (historyFor(state.historyModalType).length) openHistoryModal(state.historyModalType);
+    else closeModal();
+  }
+}
+function historyClear(type) {
+  historyStore = historyStore.filter((item) => item.type !== type);
+  saveHistoryStore();
+  renderHistory();
+  if (state.historyModalType === type) closeModal();
+}
+function historyUrlFromInput(text) {
+  const match = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
+  if (!match) return '';
+  let raw = match[0].replace(/[，。,.!?！？)）\]】]+$/g, '');
+  try {
+    const url = new URL(raw);
+    const path = url.pathname.replace(/\/+$/, '');
+    const item = path.match(/\/(video|note)\/(\d+)/);
+    if (item) return `${url.origin}/${item[1]}/${item[2]}`;
+    if (url.hostname.includes('douyin.com')) return `${url.origin}${path}`;
+  } catch { /* keep raw */ }
+  return raw;
+}
+function historyChipHtml(item) {
+  return `<button class="history-chip" type="button" data-history-open="${esc(historyId(item.type, item.value))}" title="${esc(item.label || item.value)}">
+    <span class="history-kind">${HISTORY_KIND[item.type]}</span><span class="h-label">${esc(item.label || item.value)}</span>
+  </button>`;
+}
+function renderHistory() {
+  for (const type of Object.keys(HISTORY_KIND)) {
+    const strip = $(`#history-${type}`);
+    const list = $(`#history-${type}-list`);
+    if (!strip || !list) continue;
+    const items = historyFor(type);
+    strip.hidden = !items.length;
+    if (!items.length) { list.innerHTML = ''; continue; }
+    const visible = items.slice(0, 6);
+    list.innerHTML = visible.map(historyChipHtml).join('') +
+      (items.length > visible.length ? `<button class="history-more" type="button" data-history-all="${type}">全部 ${items.length}</button>` : '');
+  }
+}
+function openHistoryModal(type) {
+  const items = historyFor(type);
+  if (!items.length) { toast('还没有历史记录', 'err'); return; }
+  state.historyModalType = type;
+  openModal(`<h2 class="modal-title">最近记录 · ${HISTORY_KIND[type]}</h2>
+    <p class="modal-sub">只保存在当前浏览器；作品口令只保存链接 URL，不保存整段口令。</p>
+    <div class="modal-list history-modal-list">${items.map((item) => `<div class="modal-item">
+      <div class="mi-title">${esc(item.label || item.value)}<div class="mi-sub">${HISTORY_KIND[type]} · ${esc(historyShort(item.value, 48))}</div></div>
+      <button class="btn ghost small" type="button" data-history-open="${esc(historyId(item.type, item.value))}">打开</button>
+      <button class="history-remove" type="button" data-history-remove="${esc(historyId(item.type, item.value))}" aria-label="删除这条记录">删除</button>
+    </div>`).join('')}</div>
+    <div class="modal-actions"><button class="btn ghost small" type="button" data-history-clear-modal="${type}">清空全部</button><button class="btn primary small" type="button" data-close-modal>关闭</button></div>`);
+}
+
+/* ================= view result cache ================= */
+const VIEW_CACHE_KEY = 'dy-view-cache-v2';
+const VIEW_CACHE_TTL = 30 * 60 * 1000;
+function readViewCache() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(VIEW_CACHE_KEY) || '{}');
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out = {};
+    for (const name of ['parse', 'user', 'live']) {
+      const entry = parsed[name];
+      if (entry && typeof entry === 'object' && typeof entry.ts === 'number') out[name] = entry;
+    }
+    return out;
+  } catch { return {}; }
+}
+let viewCache = readViewCache();
+function saveViewCache(name, patch) {
+  const previous = viewCache[name] || {};
+  viewCache[name] = { ...previous, ...patch, ts: Date.now() };
+  try { localStorage.setItem(VIEW_CACHE_KEY, JSON.stringify(viewCache)); } catch { /* quota */ }
+}
+function getViewCache(name) {
+  const entry = viewCache[name];
+  if (!entry || Date.now() - entry.ts > VIEW_CACHE_TTL) return null;
+  return entry;
+}
+function dropViewCache(name) {
+  if (!viewCache[name]) return;
+  delete viewCache[name];
+  try { localStorage.setItem(VIEW_CACHE_KEY, JSON.stringify(viewCache)); } catch { /* ignore */ }
+}
+function restoreViewCache(name) {
+  const entry = getViewCache(name);
+  if (!entry) return false;
+  try {
+    if (name === 'parse' && entry.aweme?.id) {
+      // Older cached payloads predate video_id and contain CDN URLs that now
+      // need a Referer; refetch instead of restoring a broken preview.
+      if (entry.aweme.type !== 'images' && !entry.aweme.video?.video_id) {
+        dropViewCache('parse');
+        return false;
+      }
+      state.comments = { cursor: 0, hasMore: false, total: 0, loading: false, items: [] };
+      state.replies = {};
+      state.lastParseText = entry.input || '';
+      state.aweme = null;
+      $('#parse-input').value = entry.input || '';
+      renderAweme(entry.aweme);
+      toast('已恢复上次解析结果', 'ok');
+      return true;
+    }
+    if (name === 'user' && entry.user?.sec_uid) {
+      state.user = entry.user;
+      state.posts = Array.isArray(entry.posts) ? entry.posts : [];
+      state.postsCursor = Number(entry.cursor) || 0;
+      state.postsHasMore = !!entry.hasMore;
+      state.postsFilter = 'all';
+      state.selected.clear();
+      state.userQuery = entry.query || entry.user.unique_id || entry.user.sec_uid;
+      $('#user-input').value = state.userQuery;
+      renderProfile(entry.user);
+      toast('已恢复上次账号结果', 'ok');
+      return true;
+    }
+    if (name === 'live' && entry.room?.room_id) {
+      state.lastLiveRid = entry.rid || entry.room.web_rid || '';
+      $('#live-input').value = state.lastLiveRid;
+      renderLive(entry.room);
+      toast('已恢复上次直播间结果', 'ok');
+      return true;
+    }
+  } catch (err) {
+    console.warn('restore cache failed', err);
+  }
+  return false;
+}
+
+/* ================= mobile topbar auto-hide ================= */
+const mobileTopbarQuery = window.matchMedia('(max-width: 820px)');
+const TOPBAR_HIDE_DISTANCE = 26;
+const TOPBAR_SHOW_DISTANCE = 10;
+let topbarLastY = window.scrollY;
+let topbarTravel = 0;
+let topbarDirection = 0;
+let topbarTicking = false;
+function setTopbarHidden(hidden) {
+  const bar = $('.topbar');
+  if (!bar) return;
+  if (hidden && mobileTopbarQuery.matches) bar.classList.add('is-hidden');
+  else bar.classList.remove('is-hidden');
+}
+function resetTopbarScrollState() {
+  topbarLastY = window.scrollY;
+  topbarTravel = 0;
+  topbarDirection = 0;
+}
+function onTopbarScroll() {
+  if (topbarTicking) return;
+  topbarTicking = true;
+  requestAnimationFrame(() => {
+    const y = window.scrollY;
+    const dy = y - topbarLastY;
+    const editing = document.activeElement?.matches?.('input, textarea, select');
+
+    // Accumulate distance instead of comparing one frame's delta. A slow
+    // 1–2px/frame scroll would never reach the old 8px-per-frame threshold.
+    if (dy) {
+      const dir = dy > 0 ? 1 : -1;
+      if (dir !== topbarDirection) {
+        topbarDirection = dir;
+        topbarTravel = 0;
+      }
+      topbarTravel += Math.abs(dy);
+    }
+
+    if (!mobileTopbarQuery.matches || editing || y <= 24) {
+      setTopbarHidden(false);
+    } else if (topbarDirection > 0 && topbarTravel >= TOPBAR_HIDE_DISTANCE && y > 72) {
+      // Swipe up / scroll down: reading forward, get the header out of the way.
+      setTopbarHidden(true);
+    } else if (topbarDirection < 0 && topbarTravel >= TOPBAR_SHOW_DISTANCE) {
+      // Swipe down / scroll back: show it as soon as the user starts returning.
+      setTopbarHidden(false);
+    }
+    topbarLastY = y;
+    topbarTicking = false;
+  });
+}
+window.addEventListener('scroll', onTopbarScroll, { passive: true });
+window.addEventListener('resize', () => {
+  if (!mobileTopbarQuery.matches) setTopbarHidden(false);
+  resetTopbarScrollState();
+});
+document.addEventListener('focusin', (e) => {
+  if (!mobileTopbarQuery.matches || !e.target?.matches?.('input, textarea, select')) return;
+  setTopbarHidden(false);
+  resetTopbarScrollState();
+});
+
+/* ================= view / theme ================= */
+const VIEW_TITLES = { parse: '作品解析', user: '账号作品', live: '直播 / 弹幕' };
+function switchView(name, { focus = false } = {}) {
+  if (!VIEW_TITLES[name]) name = 'parse';
+  state.view = name;
+  for (const v of $$('.view')) v.classList.toggle('active', v.id === `view-${name}`);
+  for (const t of $$('.tab')) {
+    const on = t.dataset.tab === name;
+    t.classList.toggle('active', on);
+    t.setAttribute('aria-selected', String(on));
+    t.tabIndex = on ? 0 : -1;
+  }
+  if (location.hash !== `#${name}`) history.replaceState(null, '', `#${name}`);
+  document.title = `${VIEW_TITLES[name]} · 小黄鸭工具站`;
+  setTopbarHidden(false);
+  resetTopbarScrollState();
+  if (name !== 'live') {
+    if (state.liveTimer) { clearTimeout(state.liveTimer); state.liveTimer = null; }
+    // Hiding the live view only hides the DOM; without this the HLS stream
+    // keeps downloading and playing audio in the background.
+    stopLivePlayback();
+  } else if (state.live?.is_live && !state.liveTimer) {
+    scheduleLive(800);
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (focus) {
+    const input = name === 'parse' ? $('#parse-input') : name === 'user' ? $('#user-input') : $('#live-input');
+    setTimeout(() => input?.focus(), 120);
+  }
+}
+
+function setTheme(theme, { persist = true } = {}) {
+  document.documentElement.dataset.theme = theme;
+  if (persist) try { localStorage.setItem('dy-theme', theme); } catch { /* ignore */ }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = theme === 'dark' ? '#090b10' : '#f5f6f8';
+}
+
+function initShell() {
+  const hash = location.hash.replace('#', '');
+  switchView(VIEW_TITLES[hash] ? hash : 'parse');
+  $('#theme-btn')?.addEventListener('click', () => {
+    setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  });
+  renderHistory();
+  restoreViewCache(state.view);
+  for (const tab of $$('.tab')) {
+    tab.addEventListener('click', () => switchView(tab.dataset.tab, { focus: true }));
+    tab.addEventListener('keydown', (e) => {
+      const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+      if (!keys.includes(e.key)) return;
+      e.preventDefault();
+      const tabs = $$('.tab');
+      const index = tabs.indexOf(tab);
+      const next = e.key === 'Home' ? tabs[0]
+        : e.key === 'End' ? tabs[tabs.length - 1]
+          : tabs[(index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+      switchView(next.dataset.tab);
+      next.focus();
+    });
+  }
+  window.addEventListener('hashchange', () => {
+    const name = location.hash.replace('#', '');
+    if (VIEW_TITLES[name] && name !== state.view) switchView(name);
+  });
+}
+
+/* ================= parse / aweme ================= */
+function skeletonHtml() {
+  return `<div class="skeleton-card">
+    <div class="sk sk-video"></div>
+    <div>
+      <div class="sk sk-line w60"></div><div class="sk sk-line w40"></div>
+      <div class="sk sk-line w80" style="margin-top:22px"></div>
+      <div class="sk sk-line w80"></div><div class="sk sk-line w60"></div>
+      <div class="sk sk-line w40" style="margin-top:22px"></div>
+    </div>
+  </div><div class="loading-note"><span class="loading-dot"></span>正在解析作品信息…</div>`;
+}
+
+function errorCard(title, message, retry = 'parse') {
+  return `<div class="empty card">
+    <div class="empty-illustration" aria-hidden="true" style="color:var(--accent)">
+      <svg viewBox="0 0 120 90" fill="none"><circle cx="60" cy="45" r="30" stroke="currentColor" stroke-width="2" opacity=".18"/><path d="M60 28v22M60 60v.2" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+    </div>
+    <h3>${esc(title)}</h3>
+    <p>${esc(message)}</p>
+    <p style="margin-top:14px"><button class="btn ghost small" data-retry-${retry}>重试</button></p>
+  </div>`;
+}
+
+function ratioForResolution(value) {
+  const n = Number(value) || 0;
+  if (n >= 1080) return '1080p';
+  if (n >= 720) return '720p';
+  if (n >= 540) return '540p';
+  if (n >= 480) return '480p';
+  return '360p';
+}
+// Douyin's CDN now rejects browser requests without a douyin.com Referer,
+// which a page cannot forge. This endpoint redirects to a CDN URL that does
+// not need it, and that URL is CORS-enabled for Blob downloads.
+function videoPlayUrl(a, q) {
+  const vid = q?.video_id || a?.video?.video_id || '';
+  if (!vid) return q?.url || a?.video?.default_url || '';
+  const ratio = ratioForResolution(q?.resolution || a?.video?.height || 1080);
+  return `https://www.iesdouyin.com/aweme/v1/play/?video_id=${encodeURIComponent(vid)}&ratio=${ratio}&line=0`;
+}
+
+function mediaHtml(a) {
+  if (a.type === 'images' && a.images?.length) {
+    const n = a.images.length;
+    return `<div class="image-grid" data-count="${n}">${a.images.map((img, i) => `
+      <div class="img-cell" data-lightbox="${esc(img.url)}" data-index="${i}">
+        <img src="${esc(img.url)}" alt="图文第 ${i + 1} 张" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
+        <div class="img-actions">
+          <button class="img-mini-btn" type="button" data-open-url="${esc(img.url)}" data-name="${esc(awemeFileBase(a))}-${i + 1}.jpg" title="下载第 ${i + 1} 张" aria-label="下载第 ${i + 1} 张">${ICON.download}</button>
+        </div>
+      </div>`).join('')}</div>`;
+  }
+  const previewQ = a.video?.qualities?.find((q) => q.codec === 'H.264' && !q.watermark)
+    || a.video?.qualities?.[0];
+  const src = videoPlayUrl(a, previewQ);
+  if (!src) {
+    return `<div class="video-frame"><img src="${esc(a.cover?.url || '')}" alt="封面" style="width:100%;height:100%;object-fit:contain" referrerpolicy="no-referrer"></div>`;
+  }
+  return `<div class="video-frame">
+    <video src="${esc(src)}" poster="${esc(a.cover?.url || '')}" controls playsinline preload="metadata" referrerpolicy="no-referrer"></video>
+    <span class="media-badge">${ICON.video} 视频</span>
+  </div>`;
+}
+
+function qualityMenuHtml(a) {
+  const qs = a.video?.qualities || [];
+  return `<div class="dropdown">
+    <button class="btn primary" type="button" data-menu-toggle>
+      ${ICON.download} 下载视频 ${ICON.chevron}
+    </button>
+    <div class="menu" data-menu>
+      <div class="menu-title">官方画质 · 直连抖音 CDN</div>
+      ${qs.map((q) => `<button class="menu-item" type="button" data-download-quality data-vid="${esc(q.video_id || a.video?.video_id || '')}" data-ratio="${esc(ratioForResolution(q.resolution))}" data-name="${esc(qualityFileName(awemeFileBase(a), q))}">
+        <span><span class="mi-label">${esc(q.label || '默认画质')}</span><br><span class="mi-meta">${q.watermark ? '带水印' : '无水印'}${q.bitrate ? ` · ${q.bitrate} kbps` : ''}</span></span>
+        <span class="mi-icon">${ICON.download}</span>
+      </button>`).join('')}
+      <button class="menu-item" type="button" data-copy-url="${esc(videoPlayUrl(a, qs[0]) || a.video?.default_url || '')}">
+        <span><span class="mi-label">复制默认直链</span><br><span class="mi-meta">可粘贴到下载工具</span></span>
+        <span class="mi-icon">${ICON.copy}</span>
+      </button>
+    </div>
+  </div>`;
+}
+
+function renderAweme(a) {
+  const author = a.author || {};
+  const isImages = a.type === 'images';
+  const defaultUrl = a.video?.default_url || a.video?.qualities?.[0]?.url || '';
+  const nImages = a.images?.length || 0;
+  const actions = `${isImages
+    ? `<button class="btn primary" type="button" data-open-all-images>${ICON.download} 下载全部 ${nImages} 张</button>`
+    : qualityMenuHtml(a)}
+    <button class="btn ghost" type="button" data-open-cover>${ICON.image} 封面</button>
+    ${a.music?.url ? `<button class="btn ghost" type="button" data-open-audio>${ICON.music} 音频</button>` : ''}
+    <button class="btn ghost" type="button" data-copy-url="${esc(videoPlayUrl(a, a.video?.qualities?.find((q) => q.codec === 'H.264' && !q.watermark) || a.video?.qualities?.[0]) || defaultUrl || a.cover?.url || '')}">${ICON.link} 复制直链</button>
+    <a class="btn ghost" href="${esc(a.share_url || '#')}" target="_blank" rel="noopener noreferrer">${ICON.play} 原作品</a>
+  `;
+
+  $('#result').innerHTML = `
+    <article class="result-card">
+      <div class="media-col">${mediaHtml(a)}</div>
+      <div class="info-col">
+        <div class="author-row">
+          ${avatarTag(author.avatar, author.nickname, 's44')}
+          <div class="author-name">
+            <h3>${esc(author.nickname || '抖音用户')}</h3>
+            <p>${author.unique_id ? `抖音号 ${esc(author.unique_id)}` : `@${esc((author.sec_uid || '').slice(0, 14))}`}</p>
+          </div>
+        </div>
+        ${a.desc ? `<p class="desc">${esc(a.desc)}</p>` : ''}
+        <div class="stats-row">
+          <div class="stat"><b>${fmt(a.stats?.digg)}</b><span>点赞</span></div>
+          <div class="stat"><b>${fmt(a.stats?.comment)}</b><span>评论</span></div>
+          <div class="stat"><b>${fmt(a.stats?.collect)}</b><span>收藏</span></div>
+          <div class="stat"><b>${fmt(a.stats?.share)}</b><span>分享</span></div>
+        </div>
+        <div class="action-row">${actions}</div>
+        ${a.music?.url ? `<div class="audio-box">
+          ${a.music.cover ? `<img class="audio-cover" src="${esc(a.music.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">` : `<span class="audio-cover" style="display:grid;place-items:center;color:var(--muted)">${ICON.music}</span>`}
+          <div class="audio-meta"><b>${esc(a.music.title || '原声')}</b><span>${esc(a.music.author || '音频')}</span></div>
+          <audio controls preload="none" src="${esc(a.music.url)}"></audio>
+          <button class="icon-btn" type="button" data-open-url="${esc(a.music.url)}" data-name="${esc(awemeFileBase(a))}-音频.mp3" title="下载音频" aria-label="下载音频">${ICON.download}</button>
+        </div>` : ''}
+        <div class="meta-line">
+          ${Number(a.stats?.play) > 0 ? `<span>${ICON.eye} ${fmt(a.stats.play)} 播放</span>` : ''}
+          <span>${ICON.comment} ${fmt(a.stats?.comment)} 评论</span>
+          ${a.create_time ? `<span>${ICON.refresh} ${esc(fmtTime(a.create_time))}</span>` : ''}
+          <span>${isImages ? `${ICON.image} 图文 · ${nImages} 张` : `${ICON.video} ${a.video?.qualities?.length || 0} 档画质`}</span>
+          <span>ID ${esc(a.id)}</span>
+        </div>
+      </div>
+    </article>
+    <section class="comments-card" id="comments-card">
+      <div class="comments-head">
+        <h3>评论 <span class="count" id="comment-count">${fmt(a.stats?.comment)}</span></h3>
+        <button class="text-btn" type="button" data-refresh-comments>${ICON.refresh} 刷新</button>
+      </div>
+      <div id="comment-list"><div class="comment-empty">正在加载评论…</div></div>
+    </section>`;
+  state.aweme = a;
+  loadComments(a.id, true);
+}
+
+async function loadAweme(id, historyValue = '') {
+  // Opening a work from the account grid is a fresh parse too. Clear any
+  // validation/error banner left over from the previous parse attempt.
+  showError($('#parse-error'), '');
+  if (historyValue) state.lastParseText = historyValue;
+  state.commentsReq += 1;
+  state.comments = { cursor: 0, hasMore: false, total: 0, loading: false, items: [] };
+  state.replies = {};
+  $('#result').innerHTML = skeletonHtml();
+  beginLoading();
+  try {
+    const a = await api(`/api/aweme?id=${encodeURIComponent(id)}`);
+    renderAweme(a);
+    saveViewCache('parse', { input: historyValue || state.lastParseText || '', aweme: a });
+    if (historyValue) {
+      historyAdd({
+        type: 'parse',
+        value: historyValue,
+        label: a.author?.nickname || `${a.type === 'images' ? '图文' : '视频'} · ${a.id}`,
+        sub: `${a.type === 'images' ? '图文' : '视频'} · ${historyShort(a.desc || a.id)}`,
+      });
+    }
+    setTimeout(() => $('#result')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+    return a;
+  } catch (err) {
+    $('#result').innerHTML = errorCard('解析失败', err.message || '作品暂不可见', 'parse');
+  } finally {
+    endLoading();
+  }
+}
+
+async function doParse(text = null) {
+  const input = $('#parse-input');
+  const value = String(text ?? input.value ?? '').trim();
+  if (!value) { toast('先粘贴一条抖音分享口令或链接', 'err'); input.focus(); return; }
+  state.lastParseText = value;
+  const historyValue = historyUrlFromInput(value);
+  showError($('#parse-error'), '');
+  const btn = $('#parse-btn');
+  setButtonLoading(btn, true, '解析中…');
+  beginLoading();
+  $('#result').innerHTML = skeletonHtml();
+  try {
+    const parsed = await api('/api/parse', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: value }),
+    });
+    if (parsed.type === 'video') {
+      await loadAweme(parsed.id, historyValue);
+    } else if (parsed.type === 'user') {
+      switchView('user');
+      $('#result').innerHTML = state.parseEmptyHtml || '';
+      $('#user-input').value = parsed.sec_uid;
+      await loadUser(parsed.sec_uid);
+    } else if (parsed.type === 'live') {
+      switchView('live');
+      $('#result').innerHTML = state.parseEmptyHtml || '';
+      $('#live-input').value = parsed.web_rid;
+      await loadLive(parsed.web_rid);
+    } else {
+      throw new Error('暂不支持这种链接');
+    }
+  } catch (err) {
+    $('#result').innerHTML = errorCard('解析失败', err.message || '链接暂不可用', 'parse');
+    showError($('#parse-error'), err.message || '');
+  } finally {
+    setButtonLoading(btn, false);
+    endLoading();
+  }
+}
+
+/* ================= comments ================= */
+
+const EMOJI_MAP = {
+  微笑: '🙂', 大笑: '😄', 憨笑: '😁', 看: '👀', 流泪: '😭', 笑哭: '😂',
+  比心: '🫶', 赞: '👍', 鼓掌: '👏', 爱心: '❤️', 心碎: '💔', 玫瑰: '🌹',
+  礼物: '🎁', 发怒: '😡', 捂脸: '🤦', 灵机一动: '💡', 戳手手: '👉👈',
+  尬笑: '😅', 呲牙: '😁', 耶: '✌️', 打call: '🙌', 泣不成声: '😢',
+  狗头: '🐶', 舔屏: '😋', 色: '😍', 飞吻: '😘', 抱抱: '🤗', 摸头: '🫳',
+  what: '❓', 晕: '😵', 衰: '😞', 睡: '😴', 嘘: '🤫', 思考: '🤔',
+  震惊: '😱', 炸弹: '💣', 骷髅: '💀', 白眼: '🙄', 酷拽: '😎', 抠鼻: '🤏',
+  黑脸: '🌚', 抱紧自己: '🫂', 抱抱你: '🤗', 发呆: '😳', 惊喜: '🤩',
+  星星眼: '🤩', 拜拜: '👋', 听歌: '🎧', 恸: '😭', 杀马特: '🤘',
+  赞同: '👍', 躺平: '🛌', 送心: '💝', 大金牙: '😁', 绝: '🤯',
+  绝望的凝视: '😑', 666: '🔥', 调皮: '😜', 吐舌: '😛', 鬼脸: '😝',
+  惊讶: '😲', 疑问: '❓', 尴尬: '😅', 阴险: '😏', 坏笑: '😏', 偷笑: '🤭',
+  可怜: '🥺', 委屈: '🥺', 快哭了: '😢', 抓狂: '😫', 吐血: '🤮',
+  傲慢: '😤', 困: '😪', 哈欠: '🥱', 无聊: '😐', 流汗: '😓', 热: '🥵',
+  冷: '🥶', 害怕: '😨', 恐惧: '😱', 幽灵: '👻', 外星人: '👽', 机器人: '🤖',
+  猪: '🐷', 狗: '🐶', 猫: '🐱', 兔子: '🐰', 熊猫: '🐼', 老虎: '🐯',
+  狮子: '🦁', 牛: '🐮', 猴子: '🐵', 鸡: '🐔', 企鹅: '🐧', 章鱼: '🐙',
+  鱼: '🐟', 花: '🌸', 太阳: '☀️', 月亮: '🌙', 星星: '⭐', 火: '🔥',
+  水: '💧', 雪: '❄️', 雨: '🌧️', 云: '☁️', 彩虹: '🌈', 音乐: '🎵',
+  话筒: '🎤', 相机: '📷', 手机: '📱', 电脑: '💻', 书: '📚', 笔: '✏️',
+  锁: '🔒', 钥匙: '🔑', 钱: '💰', 钻石: '💎', 皇冠: '👑', 手表: '⌚',
+  药: '💊', 医院: '🏥', 车: '🚗', 飞机: '✈️', 房子: '🏠', 树: '🌳',
+  草: '🌿', 叶子: '🍃', 苹果: '🍎', 西瓜: '🍉', 草莓: '🍓', 葡萄: '🍇',
+  香蕉: '🍌', 桃子: '🍑', 柠檬: '🍋', 米饭: '🍚', 面条: '🍜', 汉堡: '🍔',
+  披萨: '🍕', 炸鸡: '🍗', 糖: '🍬', 巧克力: '🍫', 啤酒: '🍺', 茶: '🍵',
+  奶: '🥛', 蛋糕: '🎂', 花束: '💐', 气球: '🎈', 彩带: '🎉', 电影: '🎬',
+  游戏: '🎮', 足球: '⚽', 篮球: '🏀', 乒乓: '🏓', 健身: '🏋️', 跑步: '🏃',
+};
+
+function richText(value) {
+  return esc(value).replace(/\[([^\[\]]{1,16})\]/g, (whole, name) => {
+    const emoji = EMOJI_MAP[name];
+    return emoji
+      ? `<span class="c-emoji" role="img" title="${esc(whole)}" aria-label="${esc(name)}">${emoji}</span>`
+      : whole;
+  });
+}
+
+function commentMediaHtml(c) {
+  const bits = [];
+  if (c.sticker?.url) {
+    bits.push(`<button class="c-sticker-btn" type="button" data-lightbox="${esc(c.sticker.url)}" aria-label="查看表情包">
+      <img class="c-sticker" src="${esc(c.sticker.url)}" alt="表情包" loading="lazy" referrerpolicy="no-referrer">
+    </button>`);
+  }
+  if (c.images?.length) {
+    bits.push(`<div class="c-image-grid" data-count="${c.images.length}">${c.images.map((img) => `
+      <button class="c-image-btn" type="button" data-lightbox="${esc(img.url)}" aria-label="查看评论图片">
+        <img src="${esc(img.thumb || img.url)}" alt="评论图片" loading="lazy" referrerpolicy="no-referrer">
+      </button>`).join('')}</div>`);
+  }
+  return bits.length ? `<div class="c-media">${bits.join('')}</div>` : '';
+}
+
+
+function commentHtml(c) {
+  const hasReplies = (c.reply_total || 0) > 0;
+  return `<div class="comment" data-cid="${esc(c.id)}">
+    ${avatarTag(c.user?.avatar, c.user?.nickname, 's34')}
+    <div class="c-body">
+      <div class="c-name">${esc(c.user?.nickname || '抖音用户')}${c.is_author ? '<span class="author-tag">作者</span>' : ''}</div>
+      ${c.text ? `<p class="c-text">${richText(c.text)}</p>` : ''}
+      ${commentMediaHtml(c)}
+      <div class="c-meta">
+        <span>${esc(fmtTime(c.create_time))}</span>
+        ${c.ip_label ? `<span>${esc(c.ip_label)}</span>` : ''}
+        <span>${ICON.heart} ${fmt(c.likes)}</span>
+      </div>
+      ${hasReplies ? `<div class="c-actions"><button class="c-reply-btn" type="button" data-load-replies data-cid="${esc(c.id)}" data-total="${c.reply_total}">展开 ${fmt(c.reply_total)} 条回复</button></div>` : ''}
+      <div class="replies" data-replies-for="${esc(c.id)}" hidden></div>
+    </div>
+  </div>`;
+}
+
+function renderComments() {
+  const list = $('#comment-list');
+  if (!list) return;
+  const c = state.comments;
+  const count = $('#comment-count');
+  if (count) count.textContent = fmt(c.total || state.aweme?.stats?.comment || 0);
+  if (!c.items.length) {
+    list.innerHTML = `<div class="comment-empty">${c.loading ? '正在加载评论…' : '还没有评论，或评论暂不可见'}</div>`;
+    return;
+  }
+  list.innerHTML = c.items.map(commentHtml).join('') + `
+    <div class="load-more">
+      ${c.hasMore
+        ? `<button class="btn ghost small" type="button" data-load-more-comments>${ICON.refresh} 加载更多评论</button>`
+        : `<span class="muted" style="font-size:11px">已加载全部评论</span>`}
+    </div>`;
+  // restore already loaded replies after a re-render
+  for (const [cid, r] of Object.entries(state.replies)) {
+    if (r.items?.length) renderReplies(cid);
+  }
+}
+
+async function loadComments(id, reset = false, { fresh = false } = {}) {
+  if (state.comments.loading) return;
+  if (!reset && !state.comments.hasMore) return;
+  const cursor = reset ? 0 : state.comments.cursor;
+  const req = ++state.commentsReq;
+  state.comments.loading = true;
+  try {
+    const data = await api(`/api/comments?id=${encodeURIComponent(id)}&cursor=${cursor}&count=20${fresh ? '&fresh=1' : ''}`);
+    // A slower request for a previously opened work must not overwrite the
+    // comments of the work that is on screen now.
+    if (req !== state.commentsReq || state.aweme?.id !== id) return;
+    if (reset) state.comments.items = [];
+    state.comments.items.push(...(data.comments || []));
+    state.comments.cursor = data.cursor || 0;
+    state.comments.hasMore = !!data.has_more;
+    state.comments.total = Math.max(state.comments.total || 0, data.total || 0, state.aweme?.stats?.comment || 0);
+    renderComments();
+  } catch (err) {
+    if (req !== state.commentsReq || state.aweme?.id !== id) return;
+    const list = $('#comment-list');
+    if (list && !state.comments.items.length) list.innerHTML = `<div class="comment-empty">评论加载失败：${esc(err.message)}</div>`;
+    toast(`评论加载失败：${err.message}`, 'err');
+  } finally {
+    if (req === state.commentsReq) state.comments.loading = false;
+  }
+}
+
+function replyHtml(c) {
+  return `<div class="reply">
+    ${avatarTag(c.user?.avatar, c.user?.nickname, 's34')}
+    <div class="c-body">
+      <div class="c-name">${esc(c.user?.nickname || '抖音用户')}${c.is_author ? '<span class="author-tag">作者</span>' : ''}</div>
+      ${c.text ? `<p class="c-text">${richText(c.text)}</p>` : ''}
+      ${commentMediaHtml(c)}
+      <div class="c-meta"><span>${esc(fmtTime(c.create_time))}</span>${c.ip_label ? `<span>${esc(c.ip_label)}</span>` : ''}<span>${ICON.heart} ${fmt(c.likes)}</span></div>
+    </div>
+  </div>`;
+}
+
+function renderReplies(cid) {
+  const box = document.querySelector(`[data-replies-for="${cid}"]`);
+  if (!box) return;
+  const r = state.replies[cid];
+  if (!r) return;
+  box.hidden = false;
+  box.innerHTML = r.items.map(replyHtml).join('') + `
+    <div class="load-more">${r.hasMore
+      ? `<button class="text-btn" type="button" data-load-more-replies data-cid="${cid}">加载更多回复</button>`
+      : ''}</div>`;
+  const btn = document.querySelector(`[data-load-replies][data-cid="${cid}"]`);
+  if (btn) btn.textContent = `收起 ${fmt(r.total || r.items.length)} 条回复`;
+}
+
+async function loadReplies(cid, reset = false) {
+  const id = state.aweme?.id;
+  if (!id) return;
+  const old = state.replies[cid];
+  if (!reset && (!old || old.loading || !old.hasMore)) return;
+  const r = reset ? { items: [], cursor: 0, hasMore: true, loading: false, total: 0 } : old;
+  state.replies[cid] = r;
+  r.loading = true;
+  try {
+    const data = await api(`/api/replies?id=${encodeURIComponent(id)}&comment_id=${encodeURIComponent(cid)}&cursor=${r.cursor || 0}&count=10`);
+    if (state.aweme?.id !== id) return;
+    r.items.push(...(data.comments || []));
+    r.cursor = data.cursor || 0;
+    r.hasMore = !!data.has_more;
+    r.total = Math.max(r.total || 0, data.total || r.items.length);
+    renderReplies(cid);
+  } catch (err) {
+    if (state.aweme?.id === id) toast(`回复加载失败：${err.message}`, 'err');
+  } finally {
+    r.loading = false;
+  }
+}
+
+/* ================= user / posts ================= */
+function userSkeleton() {
+  return `<div class="skeleton-card" style="grid-template-columns:auto 1fr">
+    <div class="sk" style="width:72px;height:72px;border-radius:50%"></div>
+    <div><div class="sk sk-line w40"></div><div class="sk sk-line w60"></div><div class="sk sk-line w80" style="margin-top:14px"></div><div class="sk sk-line w40"></div></div>
+  </div><div class="loading-note"><span class="loading-dot"></span>正在查询账号与作品…</div>`;
+}
+
+function renderProfile(u) {
+  const live = u.live_status === 1 && (u.web_rid || u.room_id);
+  $('#user-result').innerHTML = `
+    <div class="profile-card">
+      ${avatarTag(u.avatar, u.nickname, 's72')}
+      <div class="p-info">
+        <div class="p-name-row">
+          <h2>${esc(u.nickname || '抖音用户')}</h2>
+          ${live ? `<span class="author-live"><span class="dot"></span>直播中</span>` : ''}
+        </div>
+        <div class="p-unique">${u.unique_id ? `抖音号 ${esc(u.unique_id)}` : `sec_uid ${esc((u.sec_uid || '').slice(0, 18))}`}${u.short_id && u.short_id !== '0' ? ` · 短 ID ${esc(u.short_id)}` : ''}</div>
+        ${(() => {
+          const sign = String(u.signature || '').trim();
+          if (!sign) return '';
+          const longSign = sign.length > 60;
+          return `<p class="p-sign${longSign ? ' clamp' : ''}">${esc(sign)}</p>${longSign ? `<button class="p-sign-toggle" type="button" data-toggle-sign aria-expanded="false">展开签名</button>` : ''}`;
+        })()}
+        <div class="p-stats">
+          <div class="p-stat"><b>${fmt(u.aweme_count)}</b><span>作品</span></div>
+          <div class="p-stat"><b>${fmt(u.follower_count)}</b><span>粉丝</span></div>
+          <div class="p-stat"><b>${fmt(u.total_favorited)}</b><span>获赞</span></div>
+        </div>
+      </div>
+      ${live && u.web_rid ? `<button class="btn primary p-live-btn" type="button" data-go-live="${esc(u.web_rid)}">${ICON.play} 进入直播间</button>` : ''}
+    </div>
+    <div class="posts-toolbar">
+      <div class="seg" role="tablist" aria-label="作品筛选">
+        <button class="active" type="button" data-filter="all" aria-pressed="true">全部</button>
+        <button type="button" data-filter="video" aria-pressed="false">视频</button>
+        <button type="button" data-filter="images" aria-pressed="false">图文</button>
+      </div>
+      <div class="toolbar-right">
+        <button class="text-btn" type="button" data-select-all>${ICON.check} 全选</button>
+        <button class="text-btn" type="button" data-refresh-posts>${ICON.refresh} 刷新</button>
+      </div>
+    </div>
+    <div id="posts-grid" class="posts-grid"></div>
+    <div id="posts-more" class="load-more"></div>
+    <div id="batch-bar"></div>`;
+  renderPosts();
+}
+
+function postCardHtml(p) {
+  const on = state.selected.has(p.id);
+  const isImages = p.type === 'images';
+  const n = p.images?.length || 0;
+  return `<article class="post-card" data-open-post="${esc(p.id)}" tabindex="0" role="button" aria-label="${esc(p.desc || '作品')}">
+    <img src="${esc(p.cover?.url || p.images?.[0]?.url || '')}" alt="${esc(p.desc || '作品封面')}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
+    <div class="pc-shade"></div>
+    <button class="pc-check ${on ? 'on' : ''}" type="button" data-select-post="${esc(p.id)}" aria-label="选择作品" aria-pressed="${on}">${ICON.check}</button>
+    <span class="pc-badge">${isImages ? `${ICON.image} ${n} 图` : '视频'}</span>
+    <div class="pc-info">
+      <div class="pc-desc">${esc(p.desc || '无描述')}</div>
+      <div class="pc-stats"><span>${ICON.heart} ${fmt(p.stats?.digg)}</span><span>${ICON.comment} ${fmt(p.stats?.comment)}</span>${Number(p.stats?.play) > 0 ? `<span>${ICON.eye} ${fmt(p.stats.play)}</span>` : ''}</div>
+    </div>
+    ${!isImages && p.duration ? `<span class="pc-duration">${esc(fmtDuration(p.duration))}</span>` : ''}
+  </article>`;
+}
+
+function filteredPosts() {
+  if (state.postsFilter === 'video') return state.posts.filter((p) => p.type === 'video');
+  if (state.postsFilter === 'images') return state.posts.filter((p) => p.type === 'images');
+  return state.posts;
+}
+
+function renderPosts() {
+  const grid = $('#posts-grid');
+  if (!grid) return;
+  const list = filteredPosts();
+  grid.innerHTML = list.length
+    ? list.map(postCardHtml).join('')
+    : `<div class="comment-empty" style="grid-column:1/-1">${state.posts.length ? '没有符合筛选的作品' : '正在加载作品…'}</div>`;
+  const more = $('#posts-more');
+  if (more) {
+    more.innerHTML = state.postsHasMore
+      ? `<button class="btn ghost small" type="button" data-load-more-posts>${ICON.refresh} 加载更多作品</button>`
+      : (state.posts.length ? `<span class="muted" style="font-size:11px">已加载全部作品</span>` : '');
+  }
+  updateBatchBar();
+}
+
+function updatePostCheck(id) {
+  const card = document.querySelector(`[data-open-post="${id}"]`);
+  const btn = card?.querySelector(`[data-select-post="${id}"]`);
+  if (!btn) return;
+  const on = state.selected.has(id);
+  btn.classList.toggle('on', on);
+  btn.setAttribute('aria-pressed', String(on));
+}
+
+function updateBatchBar() {
+  const bar = $('#batch-bar');
+  if (!bar) return;
+  const n = state.selected.size;
+  if (!n) { bar.innerHTML = ''; return; }
+  bar.innerHTML = `<div class="batch-bar">
+    <div class="b-count">已选 <span>${n}</span> 个作品</div>
+    <div class="b-actions">
+      <button class="btn ghost small" type="button" data-batch-clear>清空</button>
+      <button class="btn ghost small" type="button" data-batch-export>导出清单</button>
+      <button class="btn primary small" type="button" data-batch-links>${ICON.link} 获取直链</button>
+    </div>
+  </div>`;
+}
+
+async function loadUser(q) {
+  state.userQuery = q;
+  state.user = null;
+  state.posts = [];
+  state.postsCursor = 0;
+  state.postsHasMore = false;
+  state.postsFilter = 'all';
+  state.selected.clear();
+  $('#user-result').innerHTML = userSkeleton();
+  showError($('#user-error'), '');
+  const btn = $('#user-btn');
+  setButtonLoading(btn, true, '查询中…');
+  beginLoading();
+  try {
+    const data = await api(`/api/user?q=${encodeURIComponent(q)}`);
+    state.user = data.user;
+    const userValue = String(q || '').trim();
+    historyAdd({
+      type: 'user',
+      value: userValue,
+      label: data.user.nickname || userValue,
+      sub: data.user.unique_id ? `抖音号 ${data.user.unique_id}` : '抖音账号',
+    });
+    renderProfile(data.user);
+    saveViewCache('user', { query: userValue, user: data.user, posts: state.posts, cursor: 0, hasMore: false });
+    await loadPosts(data.user.sec_uid, true);
+  } catch (err) {
+    $('#user-result').innerHTML = errorCard('查询失败', err.message || '没有找到这个账号', 'user');
+    showError($('#user-error'), err.message || '');
+  } finally {
+    setButtonLoading(btn, false);
+    endLoading();
+  }
+}
+
+async function loadPosts(secUid, reset = false, { fresh = false } = {}) {
+  if (!secUid) return;
+  if (!reset && state.postsLoading) return;
+  const cursor = reset ? 0 : state.postsCursor;
+  const req = ++state.postsReq;
+  state.postsLoading = true;
+  beginLoading();
+  try {
+    const data = await api(`/api/user/posts?sec_uid=${encodeURIComponent(secUid)}&cursor=${cursor}&count=18${fresh ? '&fresh=1' : ''}`);
+    if (req !== state.postsReq || state.user?.sec_uid !== secUid) return;
+    if (reset) {
+      state.posts = [];
+      state.selected.clear();
+    }
+    const added = data.posts || [];
+    state.posts.push(...added);
+    state.postsCursor = data.cursor || 0;
+    state.postsHasMore = !!data.has_more && added.length > 0;
+    renderPosts();
+    if (state.user) {
+      saveViewCache('user', {
+        query: state.userQuery,
+        user: state.user,
+        posts: state.posts,
+        cursor: state.postsCursor,
+        hasMore: state.postsHasMore,
+      });
+    }
+  } catch (err) {
+    if (req !== state.postsReq || state.user?.sec_uid !== secUid) return;
+    const grid = $('#posts-grid');
+    if (grid && !state.posts.length) grid.innerHTML = `<div class="comment-empty" style="grid-column:1/-1">作品加载失败：${esc(err.message)}</div>`;
+    toast(`作品加载失败：${err.message}`, 'err');
+  } finally {
+    if (req === state.postsReq) state.postsLoading = false;
+    endLoading();
+  }
+}
+
+function bestVideoUrl(a) {
+  const qs = (a.video?.qualities || []).filter((q) => !q.watermark);
+  return qs[0]?.url || a.video?.default_url || '';
+}
+
+async function buildBatchLinks() {
+  const ids = [...state.selected];
+  if (!ids.length) return;
+  if (ids.length > 50) { toast('一次最多 50 个作品', 'err'); return; }
+  openModal(`<h2 class="modal-title">正在获取 ${ids.length} 个作品的直链…</h2><p class="modal-sub">并发请求抖音接口，请稍候。</p><div class="sk sk-line w80"></div><div class="sk sk-line w60"></div><div class="sk sk-line w40"></div>`);
+  const results = [];
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < ids.length) {
+      const idx = cursor++;
+      const id = ids[idx];
+      try {
+        const a = await api(`/api/aweme?id=${encodeURIComponent(id)}`);
+        const urls = a.type === 'images'
+          ? (a.images || []).map((x) => x.url).filter(Boolean)
+          : [bestVideoUrl(a)].filter(Boolean);
+        results[idx] = { id, desc: a.desc || a.id, type: a.type, urls, cover: a.cover?.url || '' };
+      } catch (err) {
+        results[idx] = { id, desc: `作品 ${id}`, type: 'error', urls: [], error: err.message };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, ids.length) }, worker));
+  state.batchLinks = results.filter(Boolean);
+  renderBatchModal();
+}
+
+function renderBatchModal() {
+  const rows = state.batchLinks || [];
+  const okRows = rows.filter((r) => r.urls.length);
+  $('#modal-body').innerHTML = `
+    <h2 class="modal-title">批量直链 · ${okRows.length} 个作品</h2>
+    <p class="modal-sub">全部直连抖音 CDN。浏览器可能拦截连续弹窗，可先复制链接到下载工具。</p>
+    <div class="modal-list">
+      ${rows.map((r, i) => `<div class="modal-item">
+        <div class="mi-title">${esc((r.desc || '').slice(0, 36))}<div class="mi-sub">${r.type === 'images' ? `图文 · ${r.urls.length} 张` : r.type === 'video' ? '视频 · 最高画质' : `失败：${esc(r.error || '')}`}</div></div>
+        <button class="btn ghost small" type="button" data-open-batch="${i}" ${r.urls.length ? '' : 'disabled'}>打开</button>
+        <button class="btn ghost small" type="button" data-copy-batch="${i}" ${r.urls.length ? '' : 'disabled'}>${ICON.copy} 复制</button>
+      </div>`).join('')}
+    </div>
+    <div class="modal-actions">
+      <button class="btn primary" type="button" data-batch-open-all ${okRows.length ? '' : 'disabled'}>${ICON.play} 逐个打开</button>
+      <button class="btn ghost" type="button" data-batch-copy-all ${okRows.length ? '' : 'disabled'}>${ICON.copy} 复制全部链接</button>
+      <button class="btn ghost" type="button" data-batch-export-modal ${okRows.length ? '' : 'disabled'}>${ICON.download} 下载 .txt 清单</button>
+    </div>`;
+}
+
+function batchText() {
+  return (state.batchLinks || []).filter((r) => r.urls.length)
+    .map((r) => `${(r.desc || '').replace(/\s+/g, ' ')}\t${r.urls.join(' ')}`).join('\n');
+}
+
+function downloadText(filename, text) {
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('清单已下载', 'ok');
+}
+
+/* ================= live ================= */
+function liveSkeleton() {
+  return `<div class="skeleton-card" style="grid-template-columns:1fr .8fr">
+    <div class="sk sk-video"></div>
+    <div><div class="sk sk-line w80"></div><div class="sk sk-line w40"></div><div class="sk sk-line w60" style="margin-top:16px"></div><div class="sk sk-line w80"></div></div>
+  </div><div class="loading-note"><span class="loading-dot"></span>正在连接直播间…</div>`;
+}
+
+function streamChips(room) {
+  return room.streams.map((s) => `<button class="stream-chip ${s.quality === state.liveQuality ? 'active' : ''}" type="button" data-stream-quality="${esc(s.quality)}">${esc(s.label || s.quality)}</button>`).join('');
+}
+
+function renderLive(room) {
+  state.live = room;
+  const live = room.is_live;
+  const first = room.streams[0]?.quality || '';
+  state.liveQuality = room.streams.some((s) => s.quality === room.default_resolution)
+    ? room.default_resolution : first;
+  const active = room.streams.find((s) => s.quality === state.liveQuality) || room.streams[0] || {};
+  $('#live-result').innerHTML = `
+    <div class="live-room-card">
+      <img class="lr-cover" src="${esc(room.cover || room.owner?.avatar || '')}" alt="${esc(room.title || '直播间封面')}" loading="lazy" referrerpolicy="no-referrer" data-fallback="${esc(room.owner?.avatar || FALLBACK_COVER)}">
+      <div class="lr-info">
+        <div class="lr-title-row">
+          <h2>${esc(room.title || '抖音直播间')}</h2>
+          <span class="live-badge ${live ? '' : 'ended'}"><span class="dot"></span>${live ? '直播中' : '已结束'}</span>
+        </div>
+        <p class="lr-sub">${esc(room.owner?.nickname || '主播')} · 房间 ${esc(room.web_rid)}</p>
+        <div class="lr-stats">
+          <span>在线 <b id="live-online">${esc(room.online_str || fmt(room.online))}</b></span>
+          <span>点赞 <b>${fmt(room.like_count)}</b></span>
+          <span>画质 <b>${esc(active.label || '—')}</b></span>
+        </div>
+      </div>
+    </div>
+    <div class="live-grid">
+      <div class="player-card">
+        <div class="player-wrap ${live && active.hls ? '' : 'no-stream'}">
+          <video id="live-video" ${live && active.hls ? 'controls' : ''} playsinline preload="none" ${room.cover || room.owner?.avatar ? `poster="${esc(room.cover || room.owner.avatar)}"` : ''} referrerpolicy="no-referrer"></video>
+          <div class="player-overlay" id="player-overlay">
+            ${live && active.hls
+              ? `<button class="play-big" type="button" data-play-live aria-label="播放直播">${ICON.play}</button>`
+              : `<span style="color:#fff;font-size:13px;text-align:center;padding:0 16px">${live ? '该直播间暂无可用 HLS 直链，可在下方复制 FLV 链接用播放器打开' : '直播已结束'}</span>`}
+          </div>
+          <div class="player-top-badges">
+            <span class="pill">${live ? '直播中' : '已结束'}</span>
+            ${active.label ? `<span class="pill" id="player-quality-label">${esc(active.label)}</span>` : ''}
+          </div>
+        </div>
+        ${room.streams.length ? `<div class="stream-strip">
+          <span class="label">画质</span>
+          ${streamChips(room)}
+          ${active.hls ? `<button class="text-btn" type="button" data-copy-stream style="margin-left:auto">${ICON.copy} 复制直链</button>` : ''}
+        </div>` : ''}
+      </div>
+      <div class="danmaku-card">
+        <div class="danmaku-head">
+          <h3>实时弹幕</h3>
+          <span class="dm-status" id="dm-status"><span class="dot warn"></span><span>连接中</span></span>
+        </div>
+        <div class="dm-tabs">
+          <button class="dm-tab active" type="button" data-dm-filter="all">全部</button>
+          <button class="dm-tab" type="button" data-dm-filter="chat">聊天</button>
+          <button class="dm-tab" type="button" data-dm-filter="gift">礼物</button>
+          <button class="dm-tab" type="button" data-dm-filter="enter">进场</button>
+        </div>
+        <div class="dm-list" id="dm-list"><div class="dm-empty">${live ? '正在连接弹幕…' : '直播已结束'}</div></div>
+        <div class="dm-foot"><span class="dot"></span>游客模式 · 仅观看，不发送弹幕</div>
+      </div>
+    </div>`;
+  state.liveMessages = [];
+  state.liveCursor = '';
+  state.liveExt = '';
+  state.liveFilter = 'all';
+  startDanmaku(room);
+  const video = $('#live-video');
+  if (video) {
+    video.addEventListener('playing', () => $('#player-overlay')?.classList.add('hidden'));
+    video.addEventListener('pause', () => {
+      if (state.view === 'live') $('#player-overlay')?.classList.remove('hidden');
+    });
+    video.addEventListener('emptied', () => $('#player-overlay')?.classList.remove('hidden'));
+  }
+}
+
+async function loadLive(q) {
+  let input = String(q || '').trim();
+  if (!input) { toast('请输入直播间链接或 ID', 'err'); return; }
+  state.live = null;
+  stopDanmaku();
+  stopLivePlayback();
+  $('#live-result').innerHTML = liveSkeleton();
+  showError($('#live-error'), '');
+  const btn = $('#live-btn');
+  setButtonLoading(btn, true, '连接中…');
+  beginLoading();
+  let rid = '';
+  try {
+    // Accept a bare URL as well as the whole share text from the Douyin app
+    // ("...正在直播... https://v.douyin.com/xxxx/ ..."). Let the server extract it.
+    if (/https?:\/\//i.test(input)) {
+      const parsed = await api('/api/parse', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: input }),
+      });
+      if (parsed.type !== 'live') throw new Error('这不是直播间链接');
+      input = parsed.web_rid;
+    }
+    rid = input.replace(/\D/g, '');
+    if (!/^\d{5,}$/.test(rid)) throw new Error('直播间 ID 不正确');
+    state.lastLiveRid = rid;
+    $('#live-input').value = rid;
+    historyAdd({ type: 'live', value: rid, label: `直播间 ${rid}`, sub: '解析中…' });
+    const room = await api(`/api/live?rid=${encodeURIComponent(rid)}`);
+    renderLive(room);
+    historyUpdate('live', rid, {
+      label: room.title || `直播间 ${rid}`,
+      sub: room.is_live ? '直播中' : '直播已结束',
+    });
+    saveViewCache('live', { rid, room });
+  } catch (err) {
+    if (rid) historyUpdate('live', rid, { sub: '解析失败' });
+    $('#live-result').innerHTML = errorCard('直播间解析失败', err.message || '直播间可能已下播', 'live');
+    showError($('#live-error'), err.message || '');
+  } finally {
+    setButtonLoading(btn, false);
+    endLoading();
+  }
+}
+
+let hlsPromise = null;
+function loadHls() {
+  if (window.Hls) return Promise.resolve(window.Hls);
+  if (hlsPromise) return hlsPromise;
+  hlsPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = '/assets/hls.min.js?v=1.5.20';
+    s.async = true;
+    const fail = () => { hlsPromise = null; reject(new Error('播放器加载失败')); };
+    s.onload = () => {
+      if (window.Hls) resolve(window.Hls);
+      else fail();
+    };
+    s.onerror = fail;
+    document.head.appendChild(s);
+  });
+  return hlsPromise;
+}
+
+async function startPlayer(quality) {
+  const room = state.live;
+  if (!room) return;
+  const stream = room.streams.find((s) => s.quality === quality) || room.streams[0];
+  if (!stream) { toast('没有可用的直播直链', 'err'); return; }
+  state.liveQuality = stream.quality;
+  for (const btn of $$('[data-stream-quality]')) btn.classList.toggle('active', btn.dataset.streamQuality === stream.quality);
+  const label = $('#player-quality-label');
+  if (label) label.textContent = stream.label || stream.quality;
+  const video = $('#live-video');
+  if (!video) return;
+  if (state.hls) { state.hls.destroy(); state.hls = null; }
+  $('#player-overlay')?.classList.remove('hidden');
+  if (!stream.hls) {
+    toast('该画质没有 HLS 直链，请复制 FLV 链接用播放器打开', 'err');
+    return;
+  }
+  if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    video.src = stream.hls;
+  } else {
+    try {
+      const Hls = await loadHls();
+      const hls = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 30, maxBufferLength: 30 });
+      state.hls = hls;
+      hls.loadSource(stream.hls);
+      hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        video.play().catch(() => {});
+      });
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        if (!data.fatal) return;
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          hls.recoverMediaError();
+        } else {
+          toast('直播流加载失败，请切换画质或复制直链', 'err');
+          $('#player-overlay')?.classList.remove('hidden');
+        }
+      });
+    } catch (err) {
+      toast(err.message || '播放器加载失败，可复制直链观看', 'err');
+      $('#player-overlay')?.classList.remove('hidden');
+    }
+  }
+  video.play().catch(() => {});
+}
+
+function stopDanmaku() {
+  if (state.liveTimer) clearTimeout(state.liveTimer);
+  state.liveTimer = null;
+  state.livePaused = true;
+}
+
+function stopLivePlayback() {
+  if (state.hls) {
+    try { state.hls.destroy(); } catch { /* already detached */ }
+    state.hls = null;
+  }
+  const video = $('#live-video');
+  if (video) {
+    try { video.pause(); } catch { /* ignore */ }
+    video.removeAttribute('src');
+    try { video.load(); } catch { /* ignore */ }
+  }
+  if (state.live?.is_live) $('#player-overlay')?.classList.remove('hidden');
+}
+
+function setDmStatus(text, kind = 'ok') {
+  const el = $('#dm-status');
+  if (!el) return;
+  el.innerHTML = `<span class="dot ${kind === 'ok' ? '' : 'warn'}"></span><span>${esc(text)}</span>`;
+}
+
+function liveMessageHtml(m) {
+  const cls = m.type === 'chat' ? '' : m.type;
+  const time = m.time ? (m.time > 1e12 ? new Date(m.time) : new Date(m.time * 1000)) : new Date();
+  const clock = `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`;
+  let body = '';
+  if (m.type === 'chat') body = `<span class="u">${esc(m.user)}</span>：${esc(m.text)}`;
+  else if (m.type === 'gift') body = `<span class="u">${esc(m.user)}</span> 送出 <span class="gift">${esc(m.gift)}</span> ×${fmt(m.count)}`;
+  else if (m.type === 'enter') body = `<span class="u">${esc(m.user)}</span> 来了`;
+  else if (m.type === 'like') body = `<span class="u">${esc(m.user)}</span> 点赞 ×${fmt(m.count)}`;
+  else if (m.type === 'notice') body = esc(m.text);
+  else if (m.type === 'control') body = esc(m.text);
+  else if (m.type === 'social') body = `<span class="u">${esc(m.user)}</span> 分享了直播间`;
+  else return '';
+  return `<div class="dm-msg ${cls}">${body}<span class="dm-time">${clock}</span></div>`;
+}
+
+function dmFilterMatch(m) {
+  if (state.liveFilter === 'all') return ['chat', 'gift', 'enter', 'like', 'notice', 'control', 'social'].includes(m.type);
+  if (state.liveFilter === 'chat') return m.type === 'chat';
+  if (state.liveFilter === 'gift') return m.type === 'gift';
+  if (state.liveFilter === 'enter') return m.type === 'enter' || m.type === 'like';
+  return true;
+}
+
+function appendLiveMessages(msgs) {
+  const list = $('#dm-list');
+  if (!list) return;
+  const empty = list.querySelector('.dm-empty');
+  if (empty) empty.remove();
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 50;
+  for (const m of msgs) {
+    if (m.type === 'stats') {
+      if (m.online || m.total) {
+        const el = $('#live-online');
+        if (el) el.textContent = m.online || fmt(m.total);
+      }
+      continue;
+    }
+    if (m.type === 'viewers') {
+      if (m.total_str) {
+        const el = $('#live-online');
+        if (el) el.textContent = m.total_str;
+      }
+      continue;
+    }
+    state.liveMessages.push(m);
+    if (state.liveMessages.length > 220) state.liveMessages = state.liveMessages.slice(-200);
+    if (!dmFilterMatch(m)) continue;
+    const html = liveMessageHtml(m);
+    if (!html) continue;
+    list.insertAdjacentHTML('beforeend', html);
+    while (list.children.length > 220) list.removeChild(list.firstElementChild);
+  }
+  if (atBottom || list.children.length <= 2) list.scrollTop = list.scrollHeight;
+}
+
+function renderDanmakuList() {
+  const list = $('#dm-list');
+  if (!list) return;
+  const msgs = state.liveMessages.filter(dmFilterMatch);
+  list.innerHTML = msgs.length
+    ? msgs.map(liveMessageHtml).join('')
+    : `<div class="dm-empty">${state.live?.is_live ? '还没有弹幕，稍等片刻…' : '直播已结束'}</div>`;
+  list.scrollTop = list.scrollHeight;
+}
+
+async function pollLive() {
+  if (!state.live || state.view !== 'live') { scheduleLive(2500); return; }
+  if (document.hidden) { setDmStatus('已暂停（后台）', 'warn'); return; }
+  try {
+    const room = state.live;
+    const data = await api(`/api/live/messages?rid=${encodeURIComponent(room.web_rid)}&room_id=${encodeURIComponent(room.room_id)}&cursor=${encodeURIComponent(state.liveCursor || '')}&internal_ext=${encodeURIComponent(state.liveExt || '')}`);
+    state.liveCursor = data.cursor || '';
+    state.liveExt = data.internal_ext || '';
+    state.liveErrors = 0;
+    setDmStatus('实时连接');
+    if (data.messages?.length) appendLiveMessages(data.messages);
+    scheduleLive(2500);
+  } catch (err) {
+    state.liveErrors += 1;
+    setDmStatus(`重连中（${state.liveErrors}）`, 'warn');
+    scheduleLive(Math.min(12000, 2200 * state.liveErrors));
+  }
+}
+
+function scheduleLive(ms) {
+  if (state.liveTimer) clearTimeout(state.liveTimer);
+  state.liveTimer = setTimeout(pollLive, ms);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (state.liveTimer) { clearTimeout(state.liveTimer); state.liveTimer = null; }
+    return;
+  }
+  if (state.view === 'live' && state.live?.is_live && !state.liveTimer) scheduleLive(300);
+});
+
+function startDanmaku(room) {
+  stopDanmaku();
+  state.livePaused = false;
+  state.liveErrors = 0;
+  if (!room.is_live) { setDmStatus('已结束', 'warn'); return; }
+  setDmStatus('连接中', 'warn');
+  scheduleLive(500);
+}
+
+/* ================= modal / lightbox ================= */
+let modalLastFocus = null;
+function openModal(html) {
+  const modal = $('#modal');
+  if (!modalLastFocus) modalLastFocus = document.activeElement;
+  $('#modal-body').innerHTML = html;
+  modal.hidden = false;
+  document.body.classList.add('modal-open');
+  requestAnimationFrame(() => modal.querySelector('.modal-close')?.focus());
+}
+function closeModal() {
+  const modal = $('#modal');
+  if (!modal || modal.hidden) { state.historyModalType = ''; return; }
+  modal.hidden = true;
+  $('#modal-body').innerHTML = '';
+  state.historyModalType = '';
+  document.body.classList.remove('modal-open');
+  if (modalLastFocus?.isConnected) modalLastFocus.focus();
+  modalLastFocus = null;
+}
+let lightboxLastFocus = null;
+function openLightbox(url) {
+  lightboxLastFocus = document.activeElement;
+  const box = document.createElement('div');
+  box.className = 'lightbox';
+  box.dataset.closeLightbox = '1';
+  box.innerHTML = `<button class="lb-close" type="button" data-close-lightbox aria-label="关闭">${ICON.close}</button><img src="${esc(url)}" alt="预览" referrerpolicy="no-referrer"><div class="lb-hint">点击任意处关闭 · 长按图片保存</div>`;
+  document.body.appendChild(box);
+  document.body.classList.add('modal-open');
+  requestAnimationFrame(() => {
+    box.classList.add('show');
+    box.querySelector('.lb-close')?.focus();
+  });
+}
+function closeLightbox() {
+  const boxes = $$('.lightbox');
+  if (!boxes.length) return;
+  for (const lb of boxes) {
+    lb.classList.remove('show');
+    setTimeout(() => lb.remove(), 180);
+  }
+  if ($('#modal')?.hidden) document.body.classList.remove('modal-open');
+  if (lightboxLastFocus?.isConnected) lightboxLastFocus.focus();
+  lightboxLastFocus = null;
+}
+function closeAllMenus() {
+  for (const m of $$('.menu.open')) m.classList.remove('open');
+}
+
+function showImageList(urls, title = '图片直链') {
+  state.imageList = urls;
+  const base = awemeFileBase(state.aweme);
+  openModal(`
+    <h2 class="modal-title">${esc(title)} · ${urls.length} 张</h2>
+    <p class="modal-sub">逐张下载会经过本机浏览器；批量下载若被拦截，请逐张点击。</p>
+    <div class="modal-list image-list">
+      ${urls.map((u, i) => `<div class="modal-item">
+        <img src="${esc(u)}" alt="第 ${i + 1} 张" loading="lazy" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
+        <div class="mi-title">第 ${i + 1} 张</div>
+        <button class="btn ghost small" type="button" data-download-url="${esc(u)}" data-name="${esc(base)}-${i + 1}.jpg">${ICON.download} 下载</button>
+        <button class="btn ghost small" type="button" data-copy-url="${esc(u)}">${ICON.copy}</button>
+      </div>`).join('')}
+    </div>
+    <div class="modal-actions">
+      <button class="btn primary" type="button" data-download-image-list>${ICON.download} 下载全部</button>
+      <button class="btn ghost" type="button" data-copy-image-list>${ICON.copy} 复制全部链接</button>
+    </div>`);
+}
+
+/* ================= events ================= */
+function bindInputs() {
+  $('#parse-btn')?.addEventListener('click', () => doParse());
+  $('#clear-btn')?.addEventListener('click', () => {
+    const input = $('#parse-input');
+    input.value = '';
+    input.focus();
+    state.aweme = null;
+    state.comments = { cursor: 0, hasMore: false, total: 0, loading: false, items: [] };
+    dropViewCache('parse');
+    $('#result').innerHTML = state.parseEmptyHtml || '';
+    showError($('#parse-error'), '');
+  });
+  $('#paste-btn')?.addEventListener('click', async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) { toast('剪贴板是空的', 'err'); return; }
+      $('#parse-input').value = text;
+      toast('已粘贴，点击解析', 'ok');
+    } catch {
+      toast('浏览器不允许读取剪贴板，请手动粘贴', 'err');
+      $('#parse-input').focus();
+    }
+  });
+  $('#parse-input')?.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); doParse(); }
+  });
+  $('#user-btn')?.addEventListener('click', () => {
+    const q = $('#user-input').value.trim();
+    if (!q) { toast('输入抖音号或主页链接', 'err'); return; }
+    loadUser(q);
+  });
+  $('#user-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#user-btn')?.click(); } });
+  $('#live-btn')?.addEventListener('click', () => {
+    const q = $('#live-input').value.trim();
+    if (!q) { toast('输入直播间链接或 ID', 'err'); return; }
+    loadLive(q);
+  });
+  $('#live-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#live-btn')?.click(); } });
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.dropdown')) closeAllMenus();
+});
+
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-select-post],[data-open-post],[data-download-quality],[data-open-url],[data-download-url],[data-download-image-list],[data-copy-url],[data-menu-toggle],[data-load-replies],[data-load-more-replies],[data-load-more-comments],[data-refresh-comments],[data-retry-parse],[data-retry-user],[data-retry-live],[data-select-all],[data-filter],[data-refresh-posts],[data-load-more-posts],[data-batch-clear],[data-batch-links],[data-batch-export],[data-open-batch],[data-copy-batch],[data-batch-open-all],[data-batch-copy-all],[data-batch-export-modal],[data-go-live],[data-play-live],[data-stream-quality],[data-copy-stream],[data-dm-filter],[data-close-modal],[data-close-lightbox],[data-lightbox],[data-example],[data-user-example],[data-live-example],[data-history-open],[data-history-all],[data-history-clear],[data-history-remove],[data-history-clear-modal],[data-open-all-images],[data-toggle-sign],[data-open-cover],[data-open-audio],[data-copy-image-list]');
+  if (!el) return;
+  const ds = el.dataset;
+  const has = (k) => ds[k] !== undefined;
+
+  if (ds.selectPost) {
+    e.preventDefault(); e.stopPropagation();
+    if (state.selected.has(ds.selectPost)) state.selected.delete(ds.selectPost); else state.selected.add(ds.selectPost);
+    updatePostCheck(ds.selectPost);
+    updateBatchBar();
+    return;
+  }
+  if (ds.openPost) {
+    const id = ds.openPost;
+    switchView('parse');
+    const url = `https://www.douyin.com/video/${id}`;
+    $('#parse-input').value = url;
+    state.lastParseText = url;
+    loadAweme(id, url);
+    return;
+  }
+  if (has('menuToggle')) {
+    e.stopPropagation();
+    const menu = el.parentElement.querySelector('[data-menu]');
+    const isOpen = menu?.classList.contains('open');
+    closeAllMenus();
+    if (!isOpen) menu?.classList.add('open');
+    return;
+  }
+  if (has('downloadQuality')) {
+    closeAllMenus();
+    const a = state.aweme;
+    const vid = ds.vid || a?.video?.video_id || '';
+    const ratio = ds.ratio || '1080p';
+    const name = ds.name || `${awemeFileBase(a)}-${ratio}.mp4`;
+    if (!vid) { toast('缺少视频参数，请重新解析后再试', 'err'); return; }
+    downloadMedia('', name, el, {
+      stage: '解析视频直链…',
+      resolve: async () => {
+        const got = await api(`/api/video-url?vid=${encodeURIComponent(vid)}&ratio=${encodeURIComponent(ratio)}`);
+        if (!got?.url) throw new Error('没有拿到视频直链');
+        return got.url;
+      },
+    });
+    return;
+  }
+  if (ds.openUrl) { closeAllMenus(); openDirect(ds.openUrl, ds.name || '', el); return; }
+  if (ds.downloadUrl) { closeAllMenus(); openDirect(ds.downloadUrl, ds.name || '', el); return; }
+  if (ds.copyUrl) { closeAllMenus(); copyText(ds.copyUrl); return; }
+  if (has('toggleSign')) {
+    const sign = document.querySelector('.profile-card .p-sign');
+    if (sign) {
+      const collapsed = sign.classList.toggle('clamp');
+      el.textContent = collapsed ? '展开签名' : '收起签名';
+      el.setAttribute('aria-expanded', String(!collapsed));
+    }
+    return;
+  }
+  if (has('openCover')) {
+    const a = state.aweme;
+    openDirect(a?.cover?.url || '', `${awemeFileBase(a)}-封面.jpg`, el);
+    return;
+  }
+  if (has('openAudio')) {
+    const a = state.aweme;
+    openDirect(a?.music?.url || '', `${awemeFileBase(a)}-音频.mp3`, el);
+    return;
+  }
+  if (has('openAllImages')) {
+    const urls = (state.aweme?.images || []).map((x) => x.url).filter(Boolean);
+    if (urls.length === 1) openDirect(urls[0], `${awemeFileBase(state.aweme)}-1.jpg`, el);
+    else if (urls.length) showImageList(urls, '下载全部图片');
+    return;
+  }
+  if (has('downloadImageList')) { downloadMany(state.imageList || [], awemeFileBase(state.aweme), el); return; }
+  if (ds.lightbox) { openLightbox(ds.lightbox); return; }
+  if (has('loadReplies')) {
+    const cid = ds.cid;
+    const box = document.querySelector(`[data-replies-for="${cid}"]`);
+    const r = state.replies[cid];
+    if (box && !box.hidden && r?.items?.length) {
+      box.hidden = true;
+      el.textContent = `展开 ${fmt(r.total || r.items.length)} 条回复`;
+      return;
+    }
+    if (r?.items?.length) { box.hidden = false; renderReplies(cid); }
+    else loadReplies(cid, true);
+    return;
+  }
+  if (has('loadMoreReplies')) { loadReplies(ds.cid, false); return; }
+  if (has('loadMoreComments')) { loadComments(state.aweme?.id, false); return; }
+  if (has('refreshComments')) { loadComments(state.aweme?.id, true, { fresh: true }); return; }
+  if (has('retryParse')) { doParse(state.lastParseText); return; }
+  if (has('retryUser')) { loadUser(state.userQuery); return; }
+  if (has('retryLive')) { loadLive(state.lastLiveRid); return; }
+  if (has('selectAll')) {
+    const list = filteredPosts();
+    const allOn = list.every((p) => state.selected.has(p.id));
+    for (const p of list) { if (allOn) state.selected.delete(p.id); else state.selected.add(p.id); }
+    renderPosts();
+    return;
+  }
+  if (ds.filter) {
+    state.postsFilter = ds.filter;
+    for (const b of $$('[data-filter]')) {
+      const on = b.dataset.filter === ds.filter;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+    renderPosts();
+    return;
+  }
+  if (has('refreshPosts')) {
+    const sec = state.user?.sec_uid;
+    if (sec) loadPosts(sec, true, { fresh: true });
+    return;
+  }
+  if (has('loadMorePosts')) {
+    const sec = state.user?.sec_uid;
+    if (sec) loadPosts(sec, false);
+    return;
+  }
+  if (has('batchClear')) { state.selected.clear(); renderPosts(); return; }
+  if (has('batchLinks')) { buildBatchLinks(); return; }
+  if (has('batchExport')) {
+    await buildBatchLinks();
+    if (state.batchLinks?.length) downloadText('douyin-links.txt', batchText());
+    return;
+  }
+  if (ds.openBatch !== undefined) {
+    const r = state.batchLinks?.[Number(ds.openBatch)];
+    if (r?.urls?.length) {
+      let i = 0;
+      const next = () => { if (i < r.urls.length) { window.open(r.urls[i++], '_blank', 'noopener,noreferrer'); setTimeout(next, 700); } };
+      next();
+    }
+    return;
+  }
+  if (ds.copyBatch !== undefined) {
+    const r = state.batchLinks?.[Number(ds.copyBatch)];
+    if (r?.urls?.length) copyText(r.urls.join('\n'));
+    return;
+  }
+  if (has('batchOpenAll')) {
+    const all = (state.batchLinks || []).flatMap((r) => r.urls);
+    let i = 0;
+    const next = () => { if (i < all.length) { window.open(all[i++], '_blank', 'noopener,noreferrer'); setTimeout(next, 800); } };
+    next();
+    toast(`正在逐个打开 ${all.length} 个直链，请允许弹窗`, 'ok');
+    return;
+  }
+  if (has('batchCopyAll')) { copyText(batchText()); return; }
+  if (has('batchExportModal')) { downloadText('douyin-links.txt', batchText()); return; }
+  if (ds.goLive) {
+    switchView('live');
+    $('#live-input').value = ds.goLive;
+    loadLive(ds.goLive);
+    return;
+  }
+  if (has('playLive')) {
+    startPlayer(state.liveQuality);
+    return;
+  }
+  if (ds.streamQuality) {
+    startPlayer(ds.streamQuality);
+    return;
+  }
+  if (has('copyStream')) {
+    const s = state.live?.streams.find((x) => x.quality === state.liveQuality);
+    if (s) copyText(s.hls || s.flv || '');
+    return;
+  }
+  if (ds.dmFilter) {
+    state.liveFilter = ds.dmFilter;
+    for (const b of $$('[data-dm-filter]')) b.classList.toggle('active', b.dataset.dmFilter === ds.dmFilter);
+    renderDanmakuList();
+    return;
+  }
+  if (has('closeModal')) { closeModal(); return; }
+  if (has('closeLightbox')) { closeLightbox(); return; }
+  if (ds.historyOpen) {
+    const item = historyFind(ds.historyOpen);
+    if (!item) return;
+    closeModal();
+    if (item.type === 'parse') { switchView('parse'); $('#parse-input').value = item.value; doParse(item.value); }
+    else if (item.type === 'user') { switchView('user'); $('#user-input').value = item.value; loadUser(item.value); }
+    else if (item.type === 'live') { switchView('live'); $('#live-input').value = item.value; loadLive(item.value); }
+    return;
+  }
+  if (ds.historyAll) { openHistoryModal(ds.historyAll); return; }
+  if (ds.historyClear) { historyClear(ds.historyClear); return; }
+  if (ds.historyRemove) { historyRemove(ds.historyRemove); return; }
+  if (ds.historyClearModal) { historyClear(ds.historyClearModal); return; }
+  if (ds.example) { switchView('parse'); $('#parse-input').value = ds.example; doParse(ds.example); return; }
+  if (ds.userExample) { switchView('user'); $('#user-input').value = ds.userExample; loadUser(ds.userExample); return; }
+  if (ds.liveExample) { switchView('live'); $('#live-input').value = ds.liveExample; loadLive(ds.liveExample); return; }
+  if (has('copyImageList')) { copyText((state.imageList || []).join('\n')); return; }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closeLightbox(); closeModal(); closeAllMenus(); return; }
+  if (e.key !== 'Tab') return;
+  const modal = $('#modal');
+  if (!modal || modal.hidden) return;
+  const items = [...modal.querySelectorAll('button:not([disabled]), a[href], input, textarea, select, [tabindex]:not([tabindex="-1"])')]
+    .filter((el) => el.offsetParent !== null);
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (e.shiftKey && (document.activeElement === first || document.activeElement === modal)) {
+    e.preventDefault(); last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault(); first.focus();
+  }
+});
+
+function init() {
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || img.dataset.failed) return;
+    img.dataset.failed = '1';
+    if (img.dataset.fallback) img.src = img.dataset.fallback;
+    else img.style.visibility = 'hidden';
+  }, true);
+  try { state.parseEmptyHtml = $('#parse-empty')?.outerHTML || ''; } catch { state.parseEmptyHtml = ''; }
+  initShell();
+  bindInputs();
+  setTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light', { persist: false });
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();

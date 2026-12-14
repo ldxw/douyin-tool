@@ -1,0 +1,77 @@
+name: CI & deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+
+      - name: Start local Worker
+        run: |
+          npx wrangler dev --port 8787 --ip 127.0.0.1 --local > /tmp/wrangler-dev.log 2>&1 &
+          echo $! > /tmp/wrangler-dev.pid
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8787/api/health > /dev/null; then
+              echo "worker ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "worker failed to start"
+          tail -80 /tmp/wrangler-dev.log
+          exit 1
+
+      - name: API tests
+        run: npm test
+        env:
+          BASE: http://127.0.0.1:8787
+
+      - name: Stop local Worker
+        if: always()
+        run: |
+          if [ -f /tmp/wrangler-dev.pid ]; then kill "$(cat /tmp/wrangler-dev.pid)" 2>/dev/null || true; fi
+          tail -40 /tmp/wrangler-dev.log || true
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Deploy to Cloudflare Workers
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Submit URL to IndexNow
+        continue-on-error: true
+        run: node scripts/indexnow.mjs
+        env:
+          SITE_URL: ${{ vars.DEPLOY_URL || 'https://dytool.cc.cd' }}
+          INDEXNOW_KEY: ${{ vars.INDEXNOW_KEY || 'dytoolcccd2026' }}

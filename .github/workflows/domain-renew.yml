@@ -1,0 +1,74 @@
+name: DNSHE domain renew
+
+on:
+  schedule:
+    - cron: '23 3 * * 1' # Monday 03:23 UTC = 11:23 Asia/Shanghai
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: domain-renew
+  cancel-in-progress: true
+
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Renew dytool.cc.cd if inside the 185-day window
+        id: renew
+        continue-on-error: true
+        env:
+          DNSHE_API_KEY: ${{ secrets.DNSHE_API_KEY }}
+          DNSHE_API_SECRET: ${{ secrets.DNSHE_API_SECRET }}
+          DNSHE_DOMAIN: dytool.cc.cd
+        run: node scripts/renew-domain.mjs
+
+      - name: Open or update renewal failure issue
+        if: steps.renew.outcome == 'failure'
+        uses: actions/github-script@v7
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const title = '域名自动续期失败｜dytool.cc.cd';
+            const open = await github.rest.issues.listForRepo({ owner, repo, state: 'open', per_page: 100 });
+            const existing = open.data.find((issue) => issue.title === title && !issue.pull_request);
+            const body = [
+              'DNSHE 自动续期没有成功，请在到期前手动登录 DNSHE 客户中心续期，并检查 API Key / Secret 是否失效。',
+              '',
+              `- 本次运行：${process.env.RUN_URL}`,
+              '- 续期窗口：到期前 185 天',
+            ].join('\n');
+            if (existing) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body });
+            } else {
+              await github.rest.issues.create({ owner, repo, title, body });
+            }
+
+      - name: Close renewal issue after success
+        if: steps.renew.outcome == 'success'
+        uses: actions/github-script@v7
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const title = '域名自动续期失败｜dytool.cc.cd';
+            const open = await github.rest.issues.listForRepo({ owner, repo, state: 'open', per_page: 100 });
+            const issue = open.data.find((item) => item.title === title && !item.pull_request);
+            if (!issue) return;
+            await github.rest.issues.createComment({
+              owner, repo, issue_number: issue.number,
+              body: `续期检查已恢复正常（未到期或已续期），自动关闭。\n\n本次运行：${process.env.RUN_URL}`,
+            });
+            await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });

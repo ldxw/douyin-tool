@@ -1,0 +1,100 @@
+// End-to-end checks against a running Worker (wrangler dev).
+// BASE=http://127.0.0.1:8787 node scripts/test-api.mjs
+const BASE = (process.env.BASE || 'http://127.0.0.1:8787').replace(/\/$/, '');
+const VIDEO = '7707966273220995301';
+const IMAGE = '7711186441636112847';
+const USER = 'chenhuina888666';
+const RID = '646041702694';
+let pass = 0, fail = 0;
+
+const ok = (name, cond, extra = '') => {
+  if (cond) { pass++; console.log(`✓ ${name}${extra ? ` — ${extra}` : ''}`); }
+  else { fail++; console.error(`✗ ${name}${extra ? ` — ${extra}` : ''}`); }
+};
+async function get(path) {
+  const t0 = performance.now();
+  const res = await fetch(`${BASE}${path}`, { signal: AbortSignal.timeout(45000) });
+  const data = await res.json().catch(() => null);
+  return { res, data, ms: Math.round(performance.now() - t0) };
+}
+async function post(path, body) {
+  const res = await fetch(`${BASE}${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    signal: AbortSignal.timeout(45000),
+  });
+  return { res, data: await res.json().catch(() => null) };
+}
+
+console.log(`Testing ${BASE}\n`);
+const health = await get('/api/health');
+ok('health', health.res.ok && health.data?.ok === true, `${health.ms}ms`);
+
+// Use a stable live URL here; short links expire and would make CI flaky.
+const share = await post('/api/parse', { text: 'https://live.douyin.com/646041702694' });
+ok('parse live link', share.data?.type === 'live' && /^\d{5,}$/.test(share.data?.web_rid || ''), `${share.data?.web_rid} / room ${share.data?.room_id}`);
+
+const aweme = await get(`/api/aweme?id=${VIDEO}`);
+ok('aweme video', aweme.res.ok && aweme.data?.type === 'video' && aweme.data?.video?.qualities?.length > 0, `${aweme.data?.video?.qualities?.length || 0} qualities, ${aweme.ms}ms`);
+ok('aweme default CDN', /^https:\/\//.test(aweme.data?.video?.default_url || ''));
+ok('aweme video id', /^[A-Za-z0-9_-]{8,}$/.test(aweme.data?.video?.video_id || ''), aweme.data?.video?.video_id);
+const cdn = await get(`/api/video-url?vid=${encodeURIComponent(aweme.data?.video?.video_id || '')}&ratio=1080p`);
+ok('video cdn url', cdn.res.ok && /(douyinvod|zjcdn|douyincdn)\.com/.test(cdn.data?.url || ''), (cdn.data?.url || '').slice(0, 42));
+const badRatio = await get(`/api/video-url?vid=${encodeURIComponent(aweme.data?.video?.video_id || '')}&ratio=4k`);
+ok('video ratio guard', badRatio.res.status === 400, `HTTP ${badRatio.res.status}`);
+
+const image = await get(`/api/aweme?id=${IMAGE}`);
+ok('aweme images', image.res.ok && image.data?.type === 'images' && image.data?.images?.length >= 2, `${image.data?.images?.length || 0} images`);
+
+const comments = await get(`/api/comments?id=${VIDEO}&cursor=0&count=20`);
+ok('comments page 1', comments.res.ok && comments.data?.comments?.length > 0 && comments.data?.total > 0, `${comments.data?.comments?.length} / total ${comments.data?.total}`);
+const rich = await get('/api/comments?id=7709821996414509305&cursor=0&count=20');
+const richItems = rich.data?.comments || [];
+ok('comment rich media', richItems.some((c) => c.sticker?.url) && richItems.some((c) => c.images?.length), `${richItems.filter((c) => c.sticker?.url).length} stickers, ${richItems.reduce((n, c) => n + (c.images?.length || 0), 0)} images`);
+const first = comments.data?.comments?.find((c) => c.reply_total > 0);
+if (first) {
+  const replies = await get(`/api/replies?id=${VIDEO}&comment_id=${first.id}&cursor=0&count=10`);
+  ok('level-2 replies', replies.res.ok && replies.data?.comments?.length > 0, `${replies.data?.comments?.length} replies, total ${replies.data?.total}`);
+} else ok('level-2 replies', false, 'no comment with replies');
+
+const user = await get(`/api/user?q=${USER}`);
+ok('user lookup', user.res.ok && /^MS4wLjABAAAA/.test(user.data?.user?.sec_uid || ''), `${user.data?.user?.nickname} · ${user.data?.user?.aweme_count} works`);
+const posts = await get(`/api/user/posts?sec_uid=${encodeURIComponent(user.data?.user?.sec_uid || '')}&cursor=0&count=18`);
+ok('user posts', posts.res.ok && posts.data?.posts?.length > 0, `${posts.data?.posts?.length} posts, has_more=${posts.data?.has_more}`);
+
+if (!process.env.SKIP_LIVE) {
+  const live = await get(`/api/live?rid=${RID}`);
+  if (live.res.ok) {
+    ok('live room', live.data?.room_id && Array.isArray(live.data?.streams), `${live.data?.title} · live=${live.data?.is_live} · ${live.data?.streams?.length} streams`);
+    if (live.data?.is_live && live.data?.streams?.length) {
+      const msgs = await get(`/api/live/messages?rid=${RID}&room_id=${encodeURIComponent(live.data.room_id)}`);
+      ok('live messages', msgs.res.ok && Array.isArray(msgs.data?.messages), `${msgs.data?.messages?.length} events, cursor=${String(msgs.data?.cursor).slice(0, 24)}`);
+    } else console.log('• live room is offline; message check skipped');
+  } else {
+    console.log(`• live room unavailable (${live.res.status}); skipped`);
+  }
+}
+
+// Security / input guards
+const foreign = await post('/api/parse', { text: 'https://example.com/video/1234567890' });
+ok('reject non-douyin url', foreign.res.status === 400 && foreign.data?.code === 'BAD_INPUT', `HTTP ${foreign.res.status}`);
+const fakeWork = await post('/api/parse', { text: 'https://evil.example/video/1234567890' });
+ok('reject foreign video path', fakeWork.res.status === 400, `HTTP ${fakeWork.res.status}`);
+const longText = await post('/api/parse', { text: 'x'.repeat(3000) });
+ok('reject over-long text', longText.res.status === 400, `HTTP ${longText.res.status}`);
+const chunked = await fetch(`${BASE}/api/parse`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: new ReadableStream({
+    start(c) { c.enqueue(new TextEncoder().encode(`{"text":"${'a'.repeat(60000)}"}`)); c.close(); },
+  }),
+  duplex: 'half',
+  signal: AbortSignal.timeout(20000),
+});
+ok('reject chunked oversize body', chunked.status === 413, `HTTP ${chunked.status}`);
+const badMethod = await post('/api/aweme', {});
+ok('read endpoint method guard', badMethod.res.status === 405, `HTTP ${badMethod.res.status}`);
+const badLive = await get('/api/live/messages?rid=123456789&room_id=not-a-room');
+ok('live message param guard', badLive.res.status === 400, `HTTP ${badLive.res.status}`);
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
