@@ -1635,7 +1635,7 @@ function renderLive(room) {
           <button class="dm-tab" type="button" data-dm-filter="enter">进场</button>
         </div>
         <div class="dm-list" id="dm-list"><div class="dm-empty${danmakuOff ? ' dm-off' : ''}">${danmakuOff
-          ? '<b>快手弹幕暂未开放</b><span>快手弹幕网关只接受 App 内客户端，第三方连接会被直接断开。画面、在线人数与画质不受影响。</span>'
+          ? '<b>快手弹幕暂未开放</b><span>弹幕要先向快手取令牌，游客请求固定返回 result:2 不下发，没有令牌进房会被服务端断开。画面、在线人数与画质不受影响。</span>'
           : (live ? '正在连接弹幕…' : '直播已结束')}</div></div>
         ${danmakuOff ? '' : '<div class="dm-foot"><span class="dot"></span>游客模式 · 仅观看，不发送弹幕</div>'}
       </div>

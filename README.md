@@ -301,7 +301,7 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 - 抖音可能对 Cloudflare 出口 IP 做风控；如果线上 `/api/aweme` 返回 502 / 空响应，先换种子、检查 Cloudflare 账户区域，再考虑自建出口。项目不绕过登录或付费权限。
 - 直播间是否可播放取决于主播是否开播、平台是否下发 HLS；下播后显示「直播已结束」。
 - 评论 / 回复只能取平台公开数据；删除、审核中、仅作者可见的评论不会出现。
-- **快手弹幕不可用**：`livejs-ws.kuaishou.cn` 的 443 是 CF 不信任的私有证书链（525），`.com` 域名 530，降到 80 端口能握手但进房帧会被服务端 1006 断开（本地直连同样结果），REST 兜底 `/rest/k/photo/comment/list` 返回 400002 验证码挑战。要上弹幕只能在 CF 之外挂一个无头浏览器 sidecar，不在本项目范围内。
+- **快手弹幕不可用（游客）**：弹幕必须先取令牌 `GET https://live.kuaishou.com/live_api/liveroom/websocketinfo?liveStreamId=<id>`，游客请求固定返回 `{"data":{"result":2}}`、不下发 `token`（实测 3 个在播房间，最高 1603 人在看，全部 result:2）。没有令牌时进房帧会被服务端以 1006 断开，这才是「连上就被踢」的根因，不是 Cloudflare 的网络限制；`livejs-ws.kuaishou.cn` 另有 CF 不信任的私有证书链（525），`/rest/wd/live/comment/list` 等 REST 兜底全部 404。要弹幕必须带登录票据，或在 CF 之外挂 sidecar。
 - 快手只有首屏作品（约 15 条）：更多作品、搜索需要 `__NS_hxfalcon` 签名，游客路线拿不到。
 - 快手粉丝 / 关注 / 作品数不下发（`ownerCount` 在 CF 变体里缺失），页面显示说明文案而不是 0。
 - 批量打开多个直链可能被浏览器拦截，需要允许弹窗；建议优先「复制全部链接」。

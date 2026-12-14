@@ -1,5 +1,14 @@
 # 更新日志
 
+## 1.4.4 — 2026-12-15
+
+快手弹幕复测，更正根因（结论不变：游客做不到）：
+
+- 新增实测：`GET https://live.kuaishou.com/live_api/liveroom/websocketinfo?liveStreamId=<id>` 对游客固定返回 `{"data":{"result":2}}`，不下发 `token`；3 个在播房间（最高 1603 人在看）全部同样结果。没有令牌，进房帧必然被 1006 断开——这才是此前"连上就被踢"的原因。
+- 顺带确认：`/rest/wd/live/comment/list`、`/rest/wd/liveroom/comment/list` 等未签名 REST 兜底全部 404，`v.m.chenzhongtech.com/live_api/...` 404，直播 H5 SSR 里只有 `shareToken`，没有弹幕令牌。
+- 站内文案与 README 的「已知限制」从"网关只接受 App 客户端"改为真实根因"游客拿不到弹幕令牌"，不再把问题归到 Cloudflare 网络上。
+- 附带发现（未接入）：`https://live.kuaishou.com/live_api/home/list` 与 `/live_api/liveroom/recommend` 游客可用，返回直播间列表（liveStreamId、主播 eid、标题、在线人数、FLV 直链），可做「快手直播广场」。
+
 ## 1.4.3 — 2026-12-15
 
 快手图集实测确认（样本 `5255982458694010725`，`photoType: HORIZONTAL_ATLAS`）：
