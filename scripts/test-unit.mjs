@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  isKuaishouHost, extractKuaishouUrl, parseKuaishouUrl, toKuaishouPage,
+  isKuaishouHost, extractKuaishouUrl, parseKuaishouUrl, toKuaishouPage, kuaishouAtlasImages,
 } from '../src/lib/kuaishou.js';
 
 test('host whitelist accepts only kuaishou properties', () => {
@@ -52,4 +52,27 @@ test('toKuaishouPage pins pages to a host Cloudflare can reach', () => {
     'https://c.kuaishou.com/fw/user/iiiuu34666999?shareToken=abc',
   );
   assert.equal(toKuaishouPage('https://example.com/x'), '');
+});
+test('kuaishouAtlasImages rebuilds every image of an atlas post', () => {
+  // 形状取自快手 photo 节点（catbus / Kuaishou-Spider 对齐）：{cdn, list:[path]}
+  const direct = kuaishouAtlasImages({
+    atlas: { cdn: 'p2.a.yximgs.com', list: ['/ufile/atlas/a.jpg', 'ufile/atlas/b.jpg'] },
+  });
+  assert.deepEqual(direct, ['https://p2.a.yximgs.com/ufile/atlas/a.jpg', 'https://p2.a.yximgs.com/ufile/atlas/b.jpg']);
+
+  // ext_params.atlas + cdn 为数组 + list 里混入绝对地址和 {url}
+  const nested = kuaishouAtlasImages({
+    ext_params: {
+      atlas: {
+        cdn: [{ cdn: 'p23.a.yximgs.com' }],
+        list: ['https://p5.a.yximgs.com/c.jpg', { url: '/ufile/atlas/d.jpg' }],
+      },
+    },
+  });
+  assert.deepEqual(nested, ['https://p5.a.yximgs.com/c.jpg', 'https://p23.a.yximgs.com/ufile/atlas/d.jpg']);
+
+  // 单图 / 视频没有 atlas，返回空数组交给 coverUrls 兜底
+  assert.deepEqual(kuaishouAtlasImages({ coverUrls: [{ url: 'https://p2.a.yximgs.com/x.jpg' }] }), []);
+  assert.deepEqual(kuaishouAtlasImages({ atlas: { list: [] } }), []);
+  assert.deepEqual(kuaishouAtlasImages({}), []);
 });

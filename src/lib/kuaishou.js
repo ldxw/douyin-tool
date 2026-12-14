@@ -272,6 +272,29 @@ const firstUrl = (list) => (Array.isArray(list) ? (list[0]?.url || '') : '');
 const num = (v) => (typeof v === 'number' ? v : Number(v) || 0);
 const toHttps = (u) => String(u || '').replace(/^http:\/\//i, 'https://');
 
+/**
+ * 图集的全部图片地址。
+ * 快手把多图放在 `photo.atlas`（少数版本在 `photo.ext_params.atlas`），
+ * 形状为 `{cdn: 'p2.a.yximgs.com', list: ['/ufile/atlas/xxx.jpg', ...]}`；
+ * cdn 可能是字符串或 `[{cdn}]`，list 里可能是纯路径或 `{url}`。
+ * 单图（SINGLE_PICTURE）没有 atlas，只有 `coverUrls`，由调用方兜底。
+ */
+export function kuaishouAtlasImages(photo) {
+  const atlas = photo?.atlas || photo?.ext_params?.atlas;
+  const list = Array.isArray(atlas?.list) ? atlas.list : [];
+  if (!list.length) return [];
+  const rawCdn = Array.isArray(atlas.cdn) ? (atlas.cdn[0]?.cdn || atlas.cdn[0] || '') : (atlas.cdn || '');
+  const base = String(rawCdn).replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  const urls = [];
+  for (const item of list) {
+    const path = typeof item === 'string' ? item : (item?.url || item?.path || '');
+    if (!path) continue;
+    if (/^https?:\/\//i.test(path)) urls.push(toHttps(path));
+    else if (base) urls.push(toHttps(`https://${base}${path.startsWith('/') ? '' : '/'}${path}`));
+  }
+  return urls;
+}
+
 /* ------------------------------------------------------------------ */
 /* Normalizers — output mirrors the Douyin shapes so the UI is shared   */
 /* ------------------------------------------------------------------ */
@@ -294,6 +317,11 @@ function normalizePhoto(photo) {
       watermark: false,
     }))
     : [];
+
+  const atlasImages = hasVideo ? [] : kuaishouAtlasImages(photo);
+  const imageUrls = hasVideo
+    ? []
+    : (atlasImages.length ? atlasImages : [toHttps(firstUrl(photo.coverUrls))].filter(Boolean));
 
   return {
     platform: 'kuaishou',
@@ -319,7 +347,7 @@ function normalizePhoto(photo) {
       play: num(photo.viewCount),
     },
     cover: {
-      url: toHttps(firstUrl(photo.coverUrls)),
+      url: toHttps(firstUrl(photo.coverUrls)) || imageUrls[0] || '',
       width,
       height,
     },
@@ -339,9 +367,9 @@ function normalizePhoto(photo) {
       qualities,
       default_url: qualities[0]?.url || '',
     },
-    images: hasVideo ? [] : (photo.coverUrls || []).slice(0, 1).map((img) => ({
-      url: toHttps(img.url),
-      download_url: toHttps(img.url),
+    images: imageUrls.map((url) => ({
+      url,
+      download_url: url,
       width,
       height,
     })),

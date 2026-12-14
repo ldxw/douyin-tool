@@ -1,5 +1,14 @@
 # 更新日志
 
+## 1.4.2 — 2026-12-15
+
+快手图集（多图图文）不再只出第一张：
+
+- 新增 `kuaishouAtlasImages()`，按快手 photo 节点的图集结构 `{cdn, list:[path]}` 还原全部图片；`photo.atlas` 与 `photo.ext_params.atlas` 两种位置都兼容，`cdn` 支持字符串或数组，`list` 支持纯路径、绝对地址与 `{url}`。
+- 单图作品（`SINGLE_PICTURE`）没有 `atlas`，仍走 `coverUrls[0]` 兜底；视频作品不受影响。
+- 图集作品的封面在 `coverUrls` 缺失时用第一张图兜底。
+- 单测补 `kuaishouAtlasImages` 三组形状断言（含单图 / 空列表 / 空对象）。
+
 ## 1.4.1 — 2026-12-15
 
 第二轮审查，修边界与速度：
