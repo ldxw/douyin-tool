@@ -1498,7 +1498,7 @@ function renderLive(room) {
         </div>
         <p class="lr-sub">${esc(room.owner?.nickname || '主播')} · 房间 ${esc(room.web_rid)}</p>
         <div class="lr-stats">
-          <span>在线 <b id="live-online">${esc(room.online_str || fmt(room.online))}</b></span>
+          <span>在线 <b id="live-online">${esc(room.online_str || (live ? fmt(room.online) : '—'))}</b></span>
           ${room.like_count ? `<span>点赞 <b id="live-likes">${fmt(room.like_count)}</b></span>` : ''}
           <span>画质 <b>${esc(active.label || '—')}</b></span>
           ${room.platform === 'kuaishou' ? '<button class="text-btn" type="button" data-refresh-live>刷新状态</button>' : ''}
@@ -1536,7 +1536,7 @@ function renderLive(room) {
           <button class="dm-tab" type="button" data-dm-filter="gift">礼物</button>
           <button class="dm-tab" type="button" data-dm-filter="enter">进场</button>
         </div>
-        <div class="dm-list" id="dm-list"><div class="dm-empty">${danmakuOff
+        <div class="dm-list" id="dm-list"><div class="dm-empty${danmakuOff ? ' dm-off' : ''}">${danmakuOff
           ? '<b>快手弹幕暂未开放</b><span>快手弹幕网关只接受 App 内客户端，第三方连接会被直接断开。画面、在线人数与画质不受影响。</span>'
           : (live ? '正在连接弹幕…' : '直播已结束')}</div></div>
         ${danmakuOff ? '' : '<div class="dm-foot"><span class="dot"></span>游客模式 · 仅观看，不发送弹幕</div>'}
