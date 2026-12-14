@@ -99,6 +99,18 @@ const hotItems = hot.data?.items || [];
 ok('hot list', hot.res.ok && hotItems.length >= 20 && hotItems[0].rank === 1 && hotItems.every((it, i) => it.rank === i + 1), `${hotItems.length} items, ${hot.ms}ms`);
 ok('hot item shape', hotItems.every((it) => it.title && /^https:\/\/www\.douyin\.com\/hot/.test(it.url)));
 
+const hotTopicSid = String(hotItems[0]?.url || '').split('/').pop();
+const hotTopic = await get(`/api/hot/topic?sentence_id=${hotTopicSid}`);
+ok('hot topic video', hotTopic.res.ok && /^\d{15,20}$/.test(hotTopic.data?.aweme_id || '') && hotTopic.data?.url?.endsWith(`/video/${hotTopic.data.aweme_id}`), `${hotTopic.data?.aweme_id} ${hotTopic.ms}ms`);
+const hotTopicCached = await get(`/api/hot/topic?sentence_id=${hotTopicSid}`);
+// 第二次必须是同一份映射，并且带边缘缓存头——这里比时间不稳（cron 可能已经预热过）。
+ok('hot topic cached',
+  hotTopicCached.data?.aweme_id === hotTopic.data?.aweme_id
+  && /s-maxage=1800/.test(hotTopicCached.res.headers.get('cache-control') || ''),
+  `${hotTopicCached.ms}ms, cc=${hotTopicCached.res.headers.get('cache-control')}`);
+const hotTopicBad = await get('/api/hot/topic?sentence_id=abc');
+ok('hot topic param guard', hotTopicBad.res.status === 400, `HTTP ${hotTopicBad.res.status}`);
+
 const hotBadPlatform = await get('/api/hot?platform=kuaishou');
 ok('hot platform guard', hotBadPlatform.res.status === 400, `HTTP ${hotBadPlatform.res.status}`);
 

@@ -1,14 +1,14 @@
 import {
   DouyinError, resolveShare, getAweme, getComments, getReplies,
   resolveUser, getProfile, getUserPosts, getLiveRoom, fetchLiveMessages,
-  resolveVideoCdn, seedHealth, getHotSearch,
+  resolveVideoCdn, seedHealth, getHotSearch, getHotTopicVideo,
 } from './lib/douyin.js';
 import { decodeLiveResponse } from './lib/proto.js';
 import {
   resolveKuaishou, parseKuaishouUrl, getKuaishouPhoto, getKuaishouUser, getKuaishouLive,
   getKuaishouComments, getKuaishouReplies,
 } from './lib/kuaishou.js';
-import { SEEDS } from './seeds.js';
+import { SEEDS, HOT_AC } from './seeds.js';
 
 const CACHE_HOST = 'https://cache.douyin-tool.local';
 const SECURITY = {
@@ -135,7 +135,7 @@ const READ_ROUTES = new Set([
   '/api/health', '/api/aweme', '/api/comments', '/api/replies',
   '/api/user', '/api/user/posts', '/api/live', '/api/live/messages', '/api/video-url',
   '/api/ks/photo', '/api/ks/user', '/api/ks/live', '/api/ks/comments', '/api/ks/replies',
-  '/api/hot',
+  '/api/hot', '/api/hot/topic',
 ]);
 
 /* ------------------------------------------------------------------ */
@@ -148,6 +148,10 @@ const HOT_LAST = (platform) => `hot:${platform}:last`;
 const HOT_TTL = 300;
 const HOT_LAST_TTL = 86_400;
 const HOT_FRESH_GAP = 60;
+
+
+/** 把种子里的 ac 对拼成 Cookie 头；凭证缺失时返回空串，上游照常返回空壳。 */
+const acCookie = (ac) => (ac?.nonce && ac?.signature ? `__ac_nonce=${ac.nonce}; __ac_signature=${ac.signature}` : '');
 
 /**
  * fresh=1 是「手动刷新」，按 IP 限到 60 秒一次。
@@ -411,6 +415,16 @@ async function handleApi(request, env, ctx) {
     });
   }
 
+  if (path === '/api/hot/topic') {
+    const sid = (url.searchParams.get('sentence_id') || '').trim();
+    if (!/^\d{6,20}$/.test(sid)) return json({ error: '热点参数不正确' }, 400);
+    // 热点一天内几乎不变，映射缓存半小时；换榜后最坏多等一次上游。
+    const data = await readThrough(ctx, `hot:topic:${sid}`, 1800, () => getHotTopicVideo(sid, {
+      cookie: env.HOT_AC_COOKIE || acCookie(HOT_AC),
+    }));
+    return json(data, 200, { 'cache-control': 'public, max-age=300, s-maxage=1800' });
+  }
+
   return json({ error: 'Not Found' }, 404);
 }
 
@@ -418,7 +432,18 @@ export default {
   /** 5 分钟一次预热热榜，用户请求永远命中缓存。 */
   async scheduled(event, env, ctx) {
     // 走非 fresh 路径：命中即续命，过期则拉新并回填缓存。
-    ctx.waitUntil(loadHot(ctx, 'douyin', false).catch(() => null));
+    ctx.waitUntil(loadHot(ctx, 'douyin', false).then((hot) => {
+      // 榜单前三名点开概率最高，顺手把「话题 → 代表作品」也预热掉，
+      // 免得第一个点进去的人等一次 900 KB 的上游。
+      const cookie = env.HOT_AC_COOKIE || acCookie(HOT_AC);
+      for (const item of (hot?.items || []).slice(0, 3)) {
+        const sid = String(item?.meta?.id || '');
+        if (!/^\d{6,20}$/.test(sid)) continue;
+        ctx.waitUntil(
+          readThrough(ctx, `hot:topic:${sid}`, 1800, () => getHotTopicVideo(sid, { cookie })).catch(() => null),
+        );
+      }
+    }).catch(() => null));
   },
 
   async fetch(request, env, ctx) {

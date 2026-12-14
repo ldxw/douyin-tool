@@ -48,3 +48,11 @@ export const DEVICE = {
   "browser": "Chrome",
   "browser_version": "150.0.0.0"
 };
+
+// 热榜「话题 → 代表作品」要用的一对反爬凭证；只用来看公开热点页，不含账号。
+// 过期后热点页会退回空壳，站点自动降级为跳原站；用 scripts/mint-seeds.mjs 重新铸。
+export const HOT_AC = {
+  "nonce": "06b207e9900715f80e61e",
+  "signature": "_02B4Z6wo00f01f.q5hQAAIDCojauSmEIn.n.2sKAABTc47",
+  "created": 1797291695
+};

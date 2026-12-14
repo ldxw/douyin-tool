@@ -7,6 +7,7 @@ import {
   isKuaishouHost, extractKuaishouUrl, parseKuaishouUrl, toKuaishouPage, kuaishouAtlasImages,
 } from '../src/lib/kuaishou.js';
 import { normalizeHotList } from '../src/lib/hot.js';
+import { pickTopicVideoId, HOT_PAGE_SHELL_BYTES } from '../src/lib/douyin.js';
 
 test('host whitelist accepts only kuaishou properties', () => {
   for (const host of ['v.kuaishou.com', 'c.kuaishou.com', 'www.kuaishou.com', 'v.m.chenzhongtech.com', 'm.gifshow.com']) {
@@ -106,4 +107,20 @@ test('normalizeHotList tolerates junk and honours limit', () => {
   assert.deepEqual(normalizeHotList('douyin', [{}, { word: '   ' }]).items, []);
   const many = Array.from({ length: 60 }, (_, i) => ({ word: `话题${i}`, position: i + 1 }));
   assert.equal(normalizeHotList('douyin', many, { limit: 50 }).items.length, 50);
+});
+
+test('pickTopicVideoId reads the first work out of a hot page', () => {
+  const html = '<html><a href="/video/7719154575692795145?foo=1">x</a><a href="/video/7715699625374921339">y</a>'
+    + '<script>{"shareUrl":"https://www.iesdouyin.com/share/video/7719154575692795145/"}</script></html>';
+  assert.equal(pickTopicVideoId(html), '7719154575692795145');
+  // 短 id、非数字、空壳都不该误判。
+  assert.equal(pickTopicVideoId('<a href="/video/123">'), '');
+  assert.equal(pickTopicVideoId('<a href="/video/abc123456789012345">'), '');
+  assert.equal(pickTopicVideoId(''), '');
+  assert.equal(pickTopicVideoId(null), '');
+});
+
+test('hot page shell threshold stays well under a real SSR page', () => {
+  // 空壳实测 72 914 字节，带凭证的完整页约 900 KB；阈值取中间偏下。
+  assert.ok(HOT_PAGE_SHELL_BYTES > 72_914 && HOT_PAGE_SHELL_BYTES < 900_000);
 });

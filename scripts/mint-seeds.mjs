@@ -43,6 +43,12 @@ async function mintOne(browser, index) {
       map = Object.fromEntries(cookies.map((c) => [c.name, c.value]));
     }
     const webid = jwtWebId(map.web_sign_token) || map.webid || '';
+    // 热榜详情页要用的反爬凭证，和访客种子一起铸、一起过期。
+    const ac = {
+      nonce: map.__ac_nonce || '',
+      signature: map.__ac_signature || '',
+      created: Math.floor(Date.now() / 1000),
+    };
     const seed = {
       id: `seed${index}`,
       ttwid: map.ttwid || '',
@@ -58,7 +64,7 @@ async function mintOne(browser, index) {
       console.warn(`seed${index}: ${notes.join(', ')}; cookies=${Object.keys(map).join(',')}`);
       return null;
     }
-    return seed;
+    return { seed, ac };
   } finally {
     await context.close();
   }
@@ -68,10 +74,13 @@ const launchOptions = { headless: true, args: ['--no-sandbox', '--disable-dev-sh
 if (process.env.PLAYWRIGHT_CHROMIUM_PATH) launchOptions.executablePath = process.env.PLAYWRIGHT_CHROMIUM_PATH;
 const browser = await chromium.launch(launchOptions);
 const seeds = [];
+let hotAc = null;
 try {
   for (let i = 0; i < COUNT; i++) {
-    const seed = await mintOne(browser, seeds.length);
-    if (seed) seeds.push(seed);
+    const minted = await mintOne(browser, seeds.length);
+    if (!minted) continue;
+    seeds.push(minted.seed);
+    if (minted.ac?.signature) hotAc = minted.ac;
     if (seeds.length >= COUNT) break;
   }
 } finally {
@@ -87,7 +96,12 @@ const header = `// Guest cookie jars. Each was minted from a clean browser visit
 // UIFID_TEMP/ttwid are valid for roughly a year; refresh with scripts/mint-seeds.mjs.
 // Keep this file private: these are anonymous session credentials, not accounts.
 `;
-const content = `${header}export const SEEDS = ${JSON.stringify(seeds, null, 2)};\n\nexport const DEVICE = ${JSON.stringify(DEVICE, null, 2)};\n`;
+const hotHeader = `
+// 热榜「话题 → 代表作品」要用的一对反爬凭证；只用来看公开热点页，不含账号。
+// 过期后热点页会退回空壳，站点自动降级为跳原站；用 scripts/mint-seeds.mjs 重新铸。
+`;
+const hotBlock = hotAc ? `export const HOT_AC = ${JSON.stringify(hotAc, null, 2)};\n` : '';
+const content = `${header}export const SEEDS = ${JSON.stringify(seeds, null, 2)};\n\nexport const DEVICE = ${JSON.stringify(DEVICE, null, 2)};\n${hotBlock ? `\n${hotHeader}${hotBlock}` : ''}`;
 await fs.writeFile(OUT, content, 'utf8');
 console.log(`Wrote ${seeds.length} seed(s) to src/seeds.js`);
 for (const s of seeds) console.log(`${s.id}: webid=${s.webid} ttwid=${s.ttwid.length} uifid=${s.uifid.length}`);

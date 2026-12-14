@@ -897,3 +897,58 @@ export async function getHotSearch({ limit = 50, timeout = 9000 } = {}) {
   }
   return data;
 }
+
+/* ------------------------------------------------------------------ */
+/* 热榜话题 → 代表作品                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 抖音只把「话题 → 代表作品」做在 /hot/{sentence_id} 的服务端渲染里：
+ * 公开接口（hot/search/detail、billboard/aweme）对游客全返回空列表或 404，
+ * 而这个页面在同一份 HTML 里塞了一条 /video/<id>，正是原站点开后的那条作品。
+ * 带一对有效的 __ac_nonce / __ac_signature 才会给完整 SSR（约 900 KB），
+ * 否则只回 72 KB 的空壳。凭证过期时页面会退回空壳，这里按「没有作品」处理，
+ * 由调用方降级到跳原站，不会把过期凭证当成业务错误抛出去。
+ */
+export const HOT_PAGE_SHELL_BYTES = 100_000;
+
+/** 从 /hot 页面 HTML 里取第一条作品 id；扫 indexOf 比正则省 CPU。 */
+export function pickTopicVideoId(html) {
+  const text = String(html || '');
+  let at = text.indexOf('/video/');
+  while (at !== -1) {
+    const tail = text.slice(at + 7, at + 27);
+    const m = /^(\d{15,20})/.exec(tail);
+    if (m) return m[1];
+    at = text.indexOf('/video/', at + 7);
+  }
+  return '';
+}
+
+export async function getHotTopicVideo(sentenceId, { cookie = '', timeout = 12000 } = {}) {
+  const sid = String(sentenceId || '').trim();
+  if (!/^\d{6,20}$/.test(sid)) throw new DouyinError('热点参数不正确', 'BAD_INPUT', 400);
+  const res = await fetch(`${WWW}/hot/${sid}`, {
+    headers: {
+      'user-agent': DEVICE.ua,
+      accept: 'text/html,application/xhtml+xml',
+      'accept-language': 'zh-CN,zh;q=0.9',
+      referer: `${WWW}/hot`,
+      ...(cookie ? { cookie } : {}),
+    },
+    signal: AbortSignal.timeout(timeout),
+    redirect: 'follow',
+  });
+  if (!res.ok) throw new DouyinError(`抖音热点页 HTTP ${res.status}`, 'UPSTREAM_HTTP', 502);
+  const html = await res.text();
+  const awemeId = pickTopicVideoId(html);
+  if (!awemeId) {
+    const expired = html.length < HOT_PAGE_SHELL_BYTES;
+    throw new DouyinError(
+      expired ? '热点页凭证已过期，暂时定位不到作品' : '这条热榜还没有关联作品',
+      expired ? 'HOT_AC_EXPIRED' : 'HOT_TOPIC_EMPTY',
+      404,
+    );
+  }
+  return { sentence_id: sid, aweme_id: awemeId, url: `${WWW}/video/${awemeId}` };
+}

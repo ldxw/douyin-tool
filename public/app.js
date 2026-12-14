@@ -852,9 +852,9 @@ function renderHot() {
   } else {
     list.innerHTML = items.map((it) => {
       const top = it.rank <= 3 ? it.rank : 0;
-      return `<li class="hot-item" data-top="${top}">
+      return `<li class="hot-item" data-top="${top}" data-hot-sid="${esc(it.meta?.id || '')}" data-hot-word="${esc(it.title)}">
         <span class="hot-no">${top ? `<span class="hot-badge">${top}</span>` : it.rank}</span>
-        <a class="hot-main" href="${esc(it.url || 'https://www.douyin.com/hot')}" target="_blank" rel="noopener noreferrer">
+        <a class="hot-main" href="${esc(it.url || 'https://www.douyin.com/hot')}" target="_blank" rel="noopener noreferrer" title="点开在站内解析这条热点的代表作品">
           <span class="hot-title">${esc(it.title)}</span>${it.hot_label ? `<span class="hot-tag">${esc(it.hot_label)}</span>` : ''}
         </a>
         <span class="hot-heat">${hotValue(it.hot_value)}</span>
@@ -930,13 +930,55 @@ async function copyHotWord(word) {
   }
 }
 
+/**
+ * 热榜条目 → 站内作品解析。
+ * 抖音只在 /hot/{id} 的 SSR 里给出该话题的代表作品，所以点一次要等一次上游
+ * （约 0.3~1.5s，结果在边缘缓存半小时）。定位不到就退回原站，不让点击落空。
+ */
+async function openHotTopic(item) {
+  const link = item.querySelector('.hot-main');
+  const sid = item.dataset.hotSid || '';
+  if (!sid || item.dataset.busy === '1') return;
+  item.dataset.busy = '1';
+  item.classList.add('busy');
+  item.setAttribute('aria-busy', 'true');
+  try {
+    const t = await api(`/api/hot/topic?sentence_id=${encodeURIComponent(sid)}`, { timeout: 20000 });
+    const url = `https://www.douyin.com/video/${t.aweme_id}`;
+    switchView('parse');
+    const input = $('#parse-input');
+    if (input) input.value = url;
+    await loadAweme(t.aweme_id, url, 'douyin');
+    toast(`来自热榜 · ${item.dataset.hotWord || ''}`.trim(), 'ok');
+  } catch (err) {
+    toast(err.code === 'HOT_TOPIC_EMPTY' || err.code === 'HOT_AC_EXPIRED'
+      ? '这条热点暂时定位不到作品，帮你打开抖音原页'
+      : (err.message || '定位失败，已打开抖音原页'), 'err');
+    // await 之后 window.open 可能被拦，退化成当前页跳转，等于点了原链接。
+    if (!window.open(link?.href || 'https://www.douyin.com/hot', '_blank', 'noopener')) {
+      location.href = link?.href || 'https://www.douyin.com/hot';
+    }
+  } finally {
+    item.dataset.busy = '0';
+    item.classList.remove('busy');
+    item.removeAttribute('aria-busy');
+  }
+}
+
 function bindHot() {
   $('#hot-refresh')?.addEventListener('click', () => loadHot({ fresh: true }));
   $('#hot-list')?.addEventListener('click', (e) => {
     const copy = e.target.closest('[data-hot-copy]');
-    if (!copy) return;
+    if (copy) {
+      e.preventDefault();
+      copyHotWord(copy.dataset.hotCopy || '');
+      return;
+    }
+    // 复制按钮之外，只在左键、无修饰键时接管，保留「新标签打开」等原始行为。
+    const link = e.target.closest('.hot-main');
+    if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    copyHotWord(copy.dataset.hotCopy || '');
+    openHotTopic(link.closest('.hot-item'));
   });
 }
 

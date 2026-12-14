@@ -977,6 +977,10 @@ body.modal-open { overflow: hidden; }
 }
 .hot-item:last-child { border-bottom: 0; }
 .hot-item:hover { background: var(--card-soft); }
+.hot-item.busy { opacity: .5; }
+.hot-item.busy .hot-main { pointer-events: none; }
+.hot-item.busy .hot-heat { visibility: hidden; }
+.hot-item.busy .hot-title::after { content: " 定位中…"; color: var(--muted); font-weight: 400; }
 .hot-no { font-size: 14px; font-weight: 600; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
 .hot-badge {
   display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
