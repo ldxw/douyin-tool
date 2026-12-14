@@ -318,10 +318,12 @@ function normalizePhoto(photo) {
     }))
     : [];
 
-  const atlasImages = hasVideo ? [] : kuaishouAtlasImages(photo);
+  const atlas = hasVideo ? null : (photo.atlas || photo.ext_params?.atlas || null);
+  const atlasURLs = atlas ? kuaishouAtlasImages(photo) : [];
+  const imageSizes = Array.isArray(atlas?.size) ? atlas.size : [];
   const imageUrls = hasVideo
     ? []
-    : (atlasImages.length ? atlasImages : [toHttps(firstUrl(photo.coverUrls))].filter(Boolean));
+    : (atlasURLs.length ? atlasURLs : [toHttps(firstUrl(photo.coverUrls))].filter(Boolean));
 
   return {
     platform: 'kuaishou',
@@ -367,11 +369,11 @@ function normalizePhoto(photo) {
       qualities,
       default_url: qualities[0]?.url || '',
     },
-    images: imageUrls.map((url) => ({
+    images: imageUrls.map((url, i) => ({
       url,
       download_url: url,
-      width,
-      height,
+      width: num(imageSizes[i]?.w) || width,
+      height: num(imageSizes[i]?.h) || height,
     })),
   };
 }

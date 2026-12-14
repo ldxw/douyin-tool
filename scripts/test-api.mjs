@@ -85,6 +85,12 @@ ok('ks parse share text', ksShare.data?.platform === 'kuaishou' && ksShare.data?
 const ksPhoto = await get(`/api/ks/photo?id=${KS_PHOTO}`);
 ok('ks photo', ksPhoto.res.ok && ksPhoto.data?.stats?.digg > 0 && ksPhoto.data?.video?.default_url?.startsWith('https://'), `${ksPhoto.data?.stats?.digg} likes, ${ksPhoto.ms}ms`);
 
+// 图集：HORIZONTAL_ATLAS，ext_params.atlas.list 里是全部图片，不能只出第一张。
+const KS_ATLAS = '5255982458694010725';
+const ksAtlas = await get(`/api/ks/photo?id=${KS_ATLAS}`);
+ok('ks atlas images', ksAtlas.res.ok && ksAtlas.data?.type === 'images' && (ksAtlas.data?.images?.length || 0) > 1, `${ksAtlas.data?.images?.length || 0} images, ${ksAtlas.ms}ms`);
+ok('ks atlas per-image size', (ksAtlas.data?.images || []).every((img) => /^https:\/\//.test(img.url) && img.width > 0 && img.height > 0));
+
 const ksFull = await post('/api/parse?full=1', { text: `https://c.kuaishou.com/fw/photo/3xmy6jghjywn8dq` });
 ok('ks full=1 single round trip', ksFull.data?.data?.id === KS_PHOTO && ksFull.data?.data?.stats?.comment > 0, `${ksFull.data?.data?.stats?.comment} comments`);
 

@@ -182,6 +182,12 @@ function awemeFileBase(a) {
     .trim();
   return safeFileName(clampText(title, 80) || `douyin-${a?.id || 'media'}`, 'douyin-media');
 }
+/** 图片扩展名跟直链走：快手图集是 webp，硬编码 .jpg 会让下载下来的文件打不开。 */
+const IMG_EXT_RE = /\.(webp|png|gif|jpe?g)(?:[?#]|$)/i;
+function imageFileName(base, url, index) {
+  const ext = (IMG_EXT_RE.exec(url || '')?.[1] || 'jpg').toLowerCase().replace('jpeg', 'jpg');
+  return `${base}-${index + 1}.${ext}`;
+}
 function qualityFileName(base, q) {
   const res = String(q?.resolution || '').replace(/\s+/g, '');
   const suffix = res ? (/p$/i.test(res) ? res : `${res}p`) : 'video';
@@ -432,7 +438,7 @@ async function downloadMany(urls, baseName = 'douyin', btn = null) {
   let done = 0;
   for (; done < list.length; done++) {
     if (dlBatchCanceled) break;
-    const okOne = await downloadMedia(list[done], `${baseName}-${done + 1}.jpg`, btn, { quiet: true, pauseable: false });
+    const okOne = await downloadMedia(list[done], imageFileName(baseName, list[done], done), btn, { quiet: true, pauseable: false });
     if (okOne) ok += 1;
     if (done < list.length - 1) await new Promise((resolve) => setTimeout(resolve, 420));
   }
@@ -873,7 +879,7 @@ function mediaHtml(a) {
       <div class="img-cell" data-lightbox="${esc(img.url)}" data-index="${i}">
         <img src="${esc(img.url)}" alt="图文第 ${i + 1} 张" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
         <div class="img-actions">
-          <button class="img-mini-btn" type="button" data-open-url="${esc(img.url)}" data-name="${esc(awemeFileBase(a))}-${i + 1}.jpg" title="下载第 ${i + 1} 张" aria-label="下载第 ${i + 1} 张">${ICON.download}</button>
+          <button class="img-mini-btn" type="button" data-open-url="${esc(img.url)}" data-name="${esc(imageFileName(awemeFileBase(a), img.url, i))}" title="下载第 ${i + 1} 张" aria-label="下载第 ${i + 1} 张">${ICON.download}</button>
         </div>
       </div>`).join('')}</div>`;
   }
@@ -2120,7 +2126,7 @@ document.addEventListener('click', async (e) => {
   }
   if (has('openAllImages')) {
     const urls = (state.aweme?.images || []).map((x) => x.url).filter(Boolean);
-    if (urls.length === 1) openDirect(urls[0], `${awemeFileBase(state.aweme)}-1.jpg`, el);
+    if (urls.length === 1) openDirect(urls[0], imageFileName(awemeFileBase(state.aweme), urls[0], 0), el);
     else if (urls.length) showImageList(urls, '下载全部图片');
     return;
   }
