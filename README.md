@@ -73,7 +73,7 @@ douyin-tool/
 
 ## 本地开发
 
-要求 Node.js 20+。
+要求 Node.js 22.19+（Wrangler 4 的硬性要求）。
 
 ```bash
 npm install
@@ -175,6 +175,25 @@ Body: {"subdomain_id": <id>}
 - 部署后 `scripts/indexnow.mjs` 向 `api.indexnow.org` 提交首页，Bing / Yandex / Seznam / Naver 等会消费 IndexNow。
 
 Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造提交；可在 Search Console 验证 `dytool.cc.cd` 后提交 `https://dytool.cc.cd/sitemap.xml`。百度搜索资源平台同样需要站点验证与主动推送 token。
+
+### 自动化实测记录（2026-12-14）
+
+四条 workflow 均已手动触发跑通：
+
+| Workflow | 结果 | 关键输出 |
+| --- | --- | --- |
+| `CI & deploy` | ✅ success | Node 22 下 20 项 API 测试通过，`wrangler deploy` 成功，IndexNow 返回 202 |
+| `API health check` | ✅ success | 生产 10/10 通过 |
+| `Refresh guest seeds & deploy` | ✅ success | 重新签发 3 个匿名游客 Cookie，自动提交并部署 |
+| `DNSHE domain renew` | ✅ success | 剩余 365 天，未进入 185 天窗口，安全跳过 |
+
+> 域名真正续期要等到 2027-06 窗口打开后才能实测；当前脚本走的是「未到窗口」分支，已确认不会误报失败。
+
+### 已知限制：Cloudflare 托管 robots.txt
+
+生产 `robots.txt` 由 Cloudflare 边缘自动前置一段 `# BEGIN Cloudflare Managed content`，其中对 `Baiduspider`、`GPTBot`、`ClaudeBot`、`Google-Extended` 等配置了 `Disallow: /`。源站 `public/robots.txt` 的 `Allow` 与 `Sitemap` 虽然保留在文件末尾，但会被这段托管规则覆盖。
+
+当前 API Token 没有 Bot Management 权限，无法通过 API 关闭。需要在 Cloudflare Dashboard 的 **AI Crawl Control / AI Crawler and Agent access policies** 中关闭托管 robots，或允许百度与生成式搜索爬虫；否则百度与多数 AI 搜索引擎无法抓取本站。此为唯一未闭环的 SEO/GEO 项。
 
 ## API
 
