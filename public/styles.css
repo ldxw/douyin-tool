@@ -954,15 +954,11 @@ body.modal-open { overflow: hidden; }
 
 /* ============ 热榜 ============ */
 .hot-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 14px; flex-wrap: wrap; }
-.seg { display: inline-flex; padding: 3px; gap: 3px; background: var(--bg-soft); border: 1px solid var(--line); border-radius: 999px; }
-.seg-btn {
-  appearance: none; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13.5px; font-weight: 600;
-  padding: 7px 14px; border-radius: 999px; cursor: pointer; transition: background .18s ease, color .18s ease;
+.hot-plat {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; color: var(--text);
+  padding: 6px 12px; border-radius: 999px; background: var(--bg-soft); border: 1px solid var(--line);
 }
-.seg-btn em { font-style: normal; font-size: 11px; font-weight: 500; opacity: .7; margin-left: 5px; }
-.seg-btn:hover:not([disabled]) { color: var(--text); }
-.seg-btn.active { background: var(--card); color: var(--text); box-shadow: var(--shadow-sm); }
-.seg-btn[disabled] { cursor: not-allowed; opacity: .55; }
+.hot-plat::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .hot-meta { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .hot-refresh.spinning svg { animation: hot-spin .9s linear infinite; }
 @keyframes hot-spin { to { transform: rotate(360deg); } }
