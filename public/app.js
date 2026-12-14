@@ -1206,7 +1206,7 @@ function renderProfile(u) {
         })()}
         <div class="p-stats">
           ${(isKs && !u.aweme_count)
-            ? '<div class="p-stat"><b>—</b><span>作品数未公开</span></div>'
+            ? '<div class="p-stat-note">粉丝、关注与作品数由快手 App 内展示，游客页不下发</div>'
             : `<div class="p-stat"><b>${fmt(u.aweme_count)}</b><span>作品</span></div>`}
           ${(!isKs || u.follower_count) ? `<div class="p-stat"><b>${fmt(u.follower_count)}</b><span>粉丝</span></div>` : ''}
           ${!isKs
