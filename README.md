@@ -1,15 +1,15 @@
 # 小黄鸭工具站 · Duck Tools
 
-> 抖音 / 快手作品、图文、评论、账号、直播解析下载。Cloudflare Workers + 零依赖前端，游客模式，无需登录。
+> 抖音 / 快手，一键解析。作品、图文、评论、账号、直播，Cloudflare Workers + 零依赖前端，游客模式，无需登录。
 
 **在线站点：<https://dytool.cc.cd/>**
 
 [![CI & deploy](https://github.com/xhynice/douyin-tool-cloudflare/actions/workflows/ci-deploy.yml/badge.svg)](https://github.com/xhynice/douyin-tool-cloudflare/actions/workflows/ci-deploy.yml)
 [![API health check](https://github.com/xhynice/douyin-tool-cloudflare/actions/workflows/health-check.yml/badge.svg)](https://github.com/xhynice/douyin-tool-cloudflare/actions/workflows/health-check.yml)
 
-小黄鸭工具站是一个可直接部署在 **Cloudflare Workers 免费版** 的抖音工具站：分享口令 / 作品链接解析、多画质视频、封面、音频、单图 / 多图图文、层级评论、抖音号作品、批量直链、直播间多画质与实时弹幕。
+小黄鸭工具站是一个可直接部署在 **Cloudflare Workers 免费版** 的抖音 / 快手解析站：分享口令 / 作品链接解析、多画质视频、封面、音频、单图 / 多图图文、层级评论、账号首屏作品、批量直链、直播间多画质与（抖音）实时弹幕。同一套前端与 API 形状服务两个平台，平台差异收敛在两个数据层里。
 
-前端是零依赖的原生 HTML / CSS / JS，黄色小鸭品牌、浅色 / 深色主题、320px 起的响应式布局；媒体字节直连抖音 CDN，不经过 Worker 转发。Worker 只做签名、JSON 归一化和「视频直链解析」这一步轻量跳转。
+前端是零依赖的原生 HTML / CSS / JS，黄色小鸭品牌、浅色 / 深色主题、320px 起的响应式布局；媒体字节直连平台 CDN，不经过 Worker 转发。Worker 只做签名（抖音）、SSR 解析（快手）、JSON 归一化和「视频直链解析」这一步轻量跳转。
 
 ## 平台支持
 
@@ -34,20 +34,37 @@
 
 ## 功能
 
-- **作品解析**：粘贴分享口令、`v.douyin.com` 短链、`douyin.com/video|note` 链接，自动提取作品。
+- **一键解析**：一个输入框判断平台——粘贴抖音分享口令、`v.douyin.com` 短链、`douyin.com/video|note` 链接，或快手 `v.kuaishou.com` / `www.kuaishou.com/f/` 短链，直接出作品、账号或直播间结果，不需要先选平台再选类型。
+- **作品解析**：识别作品 ID，`?full=1` 一次往返同时返回「解析结果 + 详情」。
 - **视频**：封面、原声、15 档官方画质（H.264 / H.265 / 带水印原片），可预览或下载。
 - **图文**：单图 / 多图网格、图片预览、逐张下载、全部图片批量下载。
-- **评论**：一级评论分页、二级回复展开与继续加载；抖音展示文本表情、表情包与评论图片，快手为纯文字 + 地区 + 点赞。
-- **账号**：抖音号 / 主页链接 / `sec_uid` 查询，资料卡、直播状态、作品网格、视频 / 图文筛选、批量选择。
-- **直播**：房间信息、点赞总数、多画质 HLS 直链、浏览器内 HLS 播放、FLV 直链、实时弹幕（聊天 / 礼物 / 进场筛选）；支持直播口令与 `v.douyin.com` 直播短链。
-- **真正下载**：浏览器 `fetch` 抖音 CDN → Blob → `download`，不经过 Worker 转发。视频下载前通过 `/api/video-url` 换取不需要 Referer 的 CDN 地址，避免 403。
+- **评论**：一级评论分页、二级回复展开与继续加载；抖音展示文本表情、表情包与评论图片，快手为纯文字 + 地区 + 点赞（同一套渲染，字段同构）。
+- **账号**：抖音号 / 主页链接 / `sec_uid`，或快手 App 分享的主页链接；资料卡、直播状态、作品网格、视频 / 图文筛选、批量选择。快手游客页不下发粉丝 / 作品数时显示说明而不是 0。
+- **直播**：房间信息、多画质 HLS 直链、浏览器内 HLS 播放、FLV 直链；抖音含点赞与实时弹幕（聊天 / 礼物 / 进场筛选），快手含在线人数与「刷新状态」（不重开播放器）。快手弹幕卡片明确标注不可用及原因。
+- **真正下载**：浏览器 `fetch` 平台 CDN → Blob → `download`，不经过 Worker 转发。抖音视频下载前通过 `/api/video-url` 换取不需要 Referer 的 CDN 地址，避免 403。
 - **作品标题命名**：`标题-1080p.mp4`、`标题-封面.jpg`、`标题-音频.mp3`、`标题-1.jpg`；去掉 `#` 标记，按 Unicode 码点截断，避免切断 emoji。
 - **下载进度**：底部固定进度卡显示文件名、已接收 / 总大小、百分比；无 `Content-Length` 时显示持续动画；超过 120MB 提示「需缓存完成后保存」。
 - **移动端**：顶部导航累计滚动 26px 收起、反向 10px 恢复，慢速滑动也能触发；切 Tab、回到页首、聚焦输入框自动显示。
 - **本地历史与缓存**：最近解析记录、30 分钟结果缓存只存在浏览器 `localStorage`，刷新或从下载页返回可恢复。
 - **游客模式**：匿名 Cookie 种子池轮换、失败重试、自动降级，不需要登录任何平台。
 - **一次请求拿到结果**：`POST /api/parse?full=1` 把「解析短链 + 取详情」合并成一次往返；快手短链解析结果缓存 30 分钟，作品详情缓存 10 分钟，账号查询后预热前 3 条作品，评论随解析预热，重复打开基本是边缘缓存命中。
-- **安全边界**：只接受抖音域名；短链逐跳校验、最多 4 跳、总预算 15 秒；请求体 16KB 上限；只读接口拒绝非 GET/HEAD；按 IP 150 次/分钟轻量限流；500 不泄漏堆栈。
+- **安全边界**：只接受抖音 / 快手域名（`isKuaishouHost` 精确到子域，拒绝 `evil-kuaishou.com` 这类后缀伪装）；抖音短链逐跳校验、最多 4 跳、总预算 15 秒；请求体 16KB 上限；只读接口拒绝非 GET/HEAD；按 IP 150 次/分钟轻量限流；500 不泄漏堆栈；页面 CSP 限制 `script-src` / `object-src` / `frame-ancestors`。
+
+## 性能
+
+关键路径只用一次网络往返（`POST /api/parse?full=1`），其余靠边缘缓存：
+
+| 场景 | 首次（冷） | 命中缓存 |
+| --- | --- | --- |
+| 快手作品 `full=1` | ~2.7s | 0.86–0.93s |
+| 抖音作品 `full=1` | ~1.4s | 0.4–0.7s |
+| 快手评论首页 | ~2.0s | ~0.9s |
+| 快手二级回复 | ~2.0s | ~0.9s |
+| 快手账号首屏 | ~1.9s | ~0.4s |
+
+- 缓存 TTL：作品 10 分钟、账号 5 分钟、评论 / 回复 5 分钟、直播 15 秒（可 `fresh=1` 绕过）、快手短链解析 30 分钟。
+- 预热：打开账号页后台预热前 3 条作品；解析快手作品时后台预热评论首页，所以点开评论区基本不等待。
+- 缓存键：长 URL（快手直播分享链接 700+ 字符）按房间号归一，其余超长输入用 53 位哈希收敛，避免 URL 型缓存键膨胀。
 
 ## 目录
 
@@ -80,7 +97,9 @@ douyin-tool/
 │  └─ assets/hls.min.js   # 本地 hls.js，仅直播播放时懒加载
 ├─ scripts/
 │  ├─ mint-seeds.mjs      # 用真实浏览器刷新游客 Cookie
-│  ├─ test-api.mjs        # 20 项真实作品 / 账号 / 直播端到端测试
+│  ├─ test-api.mjs        # 28 项真实作品 / 账号 / 直播 / 快手端到端测试
+│  ├─ test-unit.mjs       # 纯函数单测（链接解析、域名白名单）
+│  ├─ lint.mjs            # 语法 / 资源版本号 / 调试日志 / CSP 守卫
 │  ├─ check-health.mjs    # 线上接口健康检查（生成 health-report.md）
 │  ├─ renew-domain.mjs    # DNSHE 免费域名自动续期
 │  └─ indexnow.mjs        # 部署后提交 URL 到 IndexNow
@@ -102,14 +121,20 @@ npm install
 npm run dev          # http://127.0.0.1:8787
 ```
 
-另开一个终端跑真实数据测试：
+检查与测试分三层，全都不需要额外依赖：
 
 ```bash
-npm test
+npm run lint        # 语法、资源版本号一致性、调试日志、CSP 关键指令
+npm run test:unit   # 纯函数单测：短链提取、页面识别、域名白名单、host 重写
+npm run test:e2e    # 真实数据端到端（需要先 npm run dev）
 # 或 BASE=http://127.0.0.1:8787 node scripts/test-api.mjs
 ```
 
-测试共 **20 项**，覆盖健康检查、作品 / 直播链接解析、作品 15 档画质、`video_id`、`/api/video-url`、非法画质、图文、评论富媒体、二级回复、账号资料 / 作品、直播、非抖音链接、伪域名、超长文本、分块 60KB、405 和直播参数校验。测试对象是公开作品与公开账号；直播间下播时接口仍可访问，不判定为故障。
+- **lint**：`node --check` 扫 `src/`、`scripts/`、`public/*.js`；校验 `index.html` 的 `?v=` 与 `package.json` 版本一致；禁止 Worker 里出现 `console.log`；确认 `_headers` 的 CSP 关键指令没被改动。
+- **单测**：`parseKuaishouUrl` 的 5 种页面形态、`toKuaishouPage` 的 host 重写、`isKuaishouHost` 拒绝后缀伪装，全部离线可跑。
+- **端到端 28 项**：抖音健康检查、作品 / 直播链接解析、15 档画质、`video_id`、`/api/video-url`、非法画质、图文、评论富媒体、二级回复、账号资料 / 作品、直播；快手解析、作品、`full=1` 单次往返、评论、评论字段形状、二级回复、裸快手号的引导错误、参数校验；以及非抖音链接、伪域名、超长文本、分块 60KB、405 等安全用例。
+
+测试对象是公开作品与公开账号，快照类断言只用稳定字段（不比对点赞数）；直播间下播时接口仍可访问，不判定为故障。
 
 部署后跑线上健康检查：
 
@@ -136,6 +161,13 @@ npx wrangler deploy
 - `[assets] directory = "./public" binding = "ASSETS"`
 - `routes = [{ pattern = "dytool.cc.cd", custom_domain = true }]`
 
+临时预览站用另一份配置（默认不部署，按需临时起）：
+
+```bash
+npx wrangler deploy --config wrangler.preview.toml   # preview.dytool.cc.cd
+npx wrangler delete --config wrangler.preview.toml   # 用完即删
+```
+
 自定义域 `dytool.cc.cd` 需要已在同一个 Cloudflare 账户中激活。首次部署会自动创建 DNS 记录并签发证书。
 
 ### GitHub Actions 自动部署
@@ -143,10 +175,13 @@ npx wrangler deploy
 `.github/workflows/ci-deploy.yml` 在推送到 `main` 时运行：
 
 1. `npm ci`；
-2. 启动本地 `wrangler dev`；
-3. 跑 20 项 API 测试；
-4. 测试通过后 `wrangler deploy` 到生产；
-5. 调用 IndexNow 提交首页 URL。
+2. `npm run check`（lint + 单测）；
+3. 启动本地 `wrangler dev`；
+4. 跑 28 项端到端测试；
+5. 测试通过后 `wrangler deploy` 到生产；
+6. 调用 IndexNow 提交首页 URL。
+
+任一步失败都不会触发部署。
 
 需要在仓库 **Settings → Secrets and variables → Actions** 配置：
 
@@ -204,7 +239,7 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 
 | Workflow | 结果 | 关键输出 |
 | --- | --- | --- |
-| `CI & deploy` | ✅ success | Node 22 下 20 项 API 测试通过，`wrangler deploy` 成功，IndexNow 返回 202 |
+| `CI & deploy` | ✅ success | Node 22 下 lint + 单测 + 28 项 API 测试通过，`wrangler deploy` 成功，IndexNow 返回 202 |
 | `API health check` | ✅ success | 生产 10/10 通过 |
 | `Refresh guest seeds & deploy` | ✅ success | 重新签发 3 个匿名游客 Cookie，自动提交并部署 |
 | `DNSHE domain renew` | ✅ success | 剩余 365 天，未进入 185 天窗口，安全跳过 |
@@ -222,7 +257,7 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/health` | 健康检查、种子数量 |
-| POST | `/api/parse` | body `{ "text": "分享口令或链接" }` |
+| POST | `/api/parse` | body `{ "text": "分享口令或链接" }`；`?full=1` 同时返回详情（推荐） |
 | GET | `/api/aweme?id=&fresh=` | 作品详情（视频 / 图文 / 音频 / 画质 / `video_id`） |
 | GET | `/api/comments?id=&cursor=&count=&fresh=` | 一级评论（含 `text` / `sticker` / `images`） |
 | GET | `/api/replies?id=&comment_id=&cursor=&count=` | 二级回复 |
@@ -231,6 +266,11 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 | GET | `/api/video-url?vid=&ratio=` | 把 `video_id` 解析成无需 Referer 的 CDN 直链 |
 | GET | `/api/live?rid=` | 直播间、点赞总数与多画质直链 |
 | GET | `/api/live/messages?rid=&room_id=&cursor=&internal_ext=` | 直播弹幕（Protobuf 解码后的 JSON） |
+| GET | `/api/ks/photo?id=&fresh=` | 快手作品（`id` 用 eid 或 photoId） |
+| GET | `/api/ks/user?q=` | 快手主页，`q` 必须是 App 分享链接（裸快手号返回 `NEED_SHARE_LINK`） |
+| GET | `/api/ks/live?id=&fresh=` | 快手直播，`id` 为分享链接或 `web_rid` |
+| GET | `/api/ks/comments?id=&cursor=` | 快手一级评论（`cursor` 为 `pcursor`） |
+| GET | `/api/ks/replies?id=&comment_id=&cursor=` | 快手二级回复 |
 
 错误统一返回 `{ "error": "...", "code": "..." }`，HTTP 状态码对应 400 / 404 / 405 / 413 / 429 / 502 / 504。
 
@@ -251,7 +291,8 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 - `src/lib/device.js`：浏览器指纹与公共 query 参数顺序；
 - `src/lib/abogus.js` / `secsdk.js`：签名算法；
 - `src/lib/proto.js`：直播弹幕消息类型；
-- `src/seeds.js`：游客 Cookie。
+- `src/seeds.js`：游客 Cookie；
+- `src/lib/kuaishou.js`：快手 SSR 页的 `window.INIT_STATE` 结构与 H5 评论接口字段（页面上层键名是混淆的，取值一律走 `findDeep` 谓词，结构变了先改谓词）。
 
 修改后跑 `npm test`，用真实作品 / 账号 / 直播间回归。若接口返回 `status_code=2483` 或空响应，优先检查 Cookie 种子和参数顺序，再检查签名。
 
@@ -260,6 +301,9 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 - 抖音可能对 Cloudflare 出口 IP 做风控；如果线上 `/api/aweme` 返回 502 / 空响应，先换种子、检查 Cloudflare 账户区域，再考虑自建出口。项目不绕过登录或付费权限。
 - 直播间是否可播放取决于主播是否开播、平台是否下发 HLS；下播后显示「直播已结束」。
 - 评论 / 回复只能取平台公开数据；删除、审核中、仅作者可见的评论不会出现。
+- **快手弹幕不可用**：`livejs-ws.kuaishou.cn` 的 443 是 CF 不信任的私有证书链（525），`.com` 域名 530，降到 80 端口能握手但进房帧会被服务端 1006 断开（本地直连同样结果），REST 兜底 `/rest/k/photo/comment/list` 返回 400002 验证码挑战。要上弹幕只能在 CF 之外挂一个无头浏览器 sidecar，不在本项目范围内。
+- 快手只有首屏作品（约 15 条）：更多作品、搜索需要 `__NS_hxfalcon` 签名，游客路线拿不到。
+- 快手粉丝 / 关注 / 作品数不下发（`ownerCount` 在 CF 变体里缺失），页面显示说明文案而不是 0。
 - 批量打开多个直链可能被浏览器拦截，需要允许弹窗；建议优先「复制全部链接」。
 - 本地历史与 30 分钟结果缓存只保存在浏览器 `localStorage`，不会上传到 Worker。
 - 下载使用浏览器 `fetch` + Blob，超大视频受设备内存限制；超过 120MB 会在进度卡提示。

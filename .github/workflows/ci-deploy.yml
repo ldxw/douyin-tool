@@ -25,6 +25,9 @@ jobs:
           cache: npm
       - run: npm ci
 
+      - name: Lint & unit tests
+        run: npm run check
+
       - name: Start local Worker
         run: |
           npx wrangler dev --port 8787 --ip 127.0.0.1 --local > /tmp/wrangler-dev.log 2>&1 &
@@ -40,8 +43,8 @@ jobs:
           tail -80 /tmp/wrangler-dev.log
           exit 1
 
-      - name: API tests
-        run: npm test
+      - name: API tests (Douyin + Kuaishou)
+        run: npm run test:e2e
         env:
           BASE: http://127.0.0.1:8787
 

@@ -11,8 +11,9 @@ import { DouyinError } from './douyin.js';
  *   1. www.kuaishou.com and m.gifshow.com answer 522 from Cloudflare's egress,
  *      so every page request is pinned to c.kuaishou.com and short links are
  *      resolved by reading the 302 Location instead of following it.
- *   2. Comments, feeds beyond the first page and search all require the
- *      `__NS_hxfalcon` signature, so they are intentionally out of scope here.
+ *   2. Guest comment reading works, but only over POST (see fetchCommentsRaw);
+ *      feeds past the first screen, search and the danmaku gateway do not,
+ *      so those stay out of scope.
  */
 
 const MOBILE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) '
@@ -38,6 +39,11 @@ export const isKuaishouHost = (host) => KS_HOSTS.test(String(host || '').toLower
 
 const cleanUrl = (s) => s.replace(/[，。,.!?！？)）\]】]+$/g, '');
 
+/** Short share links only carry a token; the target has to come from the 302. */
+const isShortShare = (value) => /v\.kuaishou\.com|kuaishou\.com\/f\//i.test(String(value));
+
+const safeId = (value) => String(value || '').trim().replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64);
+
 export function extractKuaishouUrl(text) {
   const matches = String(text || '').match(/https?:\/\/[^\s<>"']+/gi) || [];
   const cleaned = matches.map(cleanUrl);
@@ -54,8 +60,7 @@ export function parseKuaishouUrl(raw) {
   try { path = decodeURIComponent(path); } catch { /* keep raw path */ }
 
   const photo = path.match(/\/(?:fw\/)?photo\/([A-Za-z0-9_-]{5,})/)
-    || path.match(/\/short-video\/([A-Za-z0-9_-]{5,})/)
-    || path.match(/\/fw\/photo\/([A-Za-z0-9_-]{5,})/);
+    || path.match(/\/short-video\/([A-Za-z0-9_-]{5,})/);
   if (photo) return { platform: 'kuaishou', type: 'video', id: photo[1], url: raw };
 
   const live = path.match(/\/(?:fw\/)?live\/([A-Za-z0-9_.-]{2,})/);
@@ -136,7 +141,7 @@ export async function resolveKuaishou(text) {
   if (input.length > 2000) throw new DouyinError('内容过长，请只粘贴分享口令或链接', 'BAD_INPUT', 400);
 
   const direct = parseKuaishouUrl(input);
-  if (direct && !/v\.kuaishou\.com|kuaishou\.com\/f\//i.test(input)) {
+  if (direct && !isShortShare(input)) {
     return { ...direct, url: toKuaishouPage(input) || direct.url };
   }
 
@@ -160,6 +165,9 @@ async function fetchTarget(target) {
       const res = await fetch(target, {
         headers: { ...PAGE_HEADERS, cookie: guestCookie() },
         redirect: 'follow',
+        // Share pages normally answer in 1–3s; a hung socket would otherwise
+        // hold the Worker open until the platform kills the request.
+        signal: AbortSignal.timeout(12000),
       });
       if (res.ok) return await res.text();
       lastStatus = res.status;
@@ -184,7 +192,7 @@ async function pageTarget(input, kind) {
   }
   const raw = extractKuaishouUrl(text);
   if (!raw) throw new DouyinError('没有找到快手链接，请检查是否复制完整', 'BAD_INPUT', 400);
-  const target = /v\.kuaishou\.com|\/f\//i.test(raw) ? await followKuaishou(raw) : raw;
+  const target = isShortShare(raw) ? await followKuaishou(raw) : raw;
   let parsed;
   try { parsed = new URL(target); } catch { throw new DouyinError('链接格式不正确', 'BAD_INPUT', 400); }
   const host = parsed.hostname.toLowerCase();
@@ -433,8 +441,6 @@ function normalizeRoom(room, requestedId) {
 /* Public endpoints                                                    */
 /* ------------------------------------------------------------------ */
 
-const safeId = (value) => String(value || '').trim().replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64);
-
 export async function getKuaishouPhoto(id) {
   const key = safeId(id);
   if (!key) throw new DouyinError('作品 ID 不正确', 'BAD_INPUT', 400);
@@ -471,7 +477,7 @@ export async function getKuaishouUser(query) {
     posts,
     cursor: 0,
     has_more: false,
-    note: '快手游客页只给出首屏作品；更多作品需要签名接口，暂未开放。',
+    note: '快手游客页只给出首屏作品；更多作品请在快手 App 内查看。',
   };
 }
 
@@ -490,7 +496,9 @@ async function loadLiveRoom(id) {
 }
 
 export async function getKuaishouLive(id) {
-  return normalizeRoom(await loadLiveRoom(id), safeId(id));
+  const room = await loadLiveRoom(id);
+  // The share URL is the input, but the fallback label should still be a room id.
+  return normalizeRoom(room, parseKuaishouUrl(String(id))?.id || safeId(id));
 }
 
 /* ------------------------------------------------------------------ */
@@ -508,23 +516,27 @@ const commentUser = (node) => ({
 });
 
 // Shaped like the Douyin comment objects so both platforms share one renderer.
-const normalizeComment = (node, subComments = []) => ({
-  id: String(node.comment_id || ''),
-  text: String(node.content || ''),
-  create_time: num(node.timestamp),
-  likes: num(node.likedCount),
-  reply_total: num(node.subCommentCount),
-  ip_label: String(node.authorArea || ''),
-  is_author: false,
-  reply_to: String(node.replyToUserName || ''),
-  user: commentUser(node),
-  sub_comments: subComments.map((reply) => ({
-    ...normalizeComment(reply),
-    reply_to: reply.replyToUserName || '',
-    reply_total: 0,
+// Kuaishou threads are two levels deep, so replies are flattened on the way out
+// instead of recursing again.
+function normalizeComment(node, subComments = []) {
+  const base = {
+    id: String(node.comment_id || ''),
+    text: String(node.content || ''),
+    create_time: num(node.timestamp),
+    likes: num(node.likedCount),
+    reply_total: num(node.subCommentCount),
+    ip_label: String(node.authorArea || ''),
+    is_author: false,
+    reply_to: String(node.replyToUserName || ''),
+    user: commentUser(node),
     sub_comments: [],
-  })),
-});
+  };
+  base.sub_comments = (subComments || []).map((reply) => ({
+    ...normalizeComment(reply),
+    reply_total: 0,
+  }));
+  return base;
+}
 
 /**
  * Work comments. The H5 REST endpoint answers only when the request is a
@@ -544,6 +556,7 @@ async function fetchCommentsRaw(photoId, pcursor = '', rootCommentId = '') {
     method: 'POST',
     headers: { ...PAGE_HEADERS, 'content-type': 'application/json', cookie: guestCookie() },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10000),
   });
   if (!res.ok) throw new DouyinError('评论加载失败，请稍后重试', 'UPSTREAM', 502);
 

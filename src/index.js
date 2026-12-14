@@ -5,7 +5,7 @@ import {
 } from './lib/douyin.js';
 import { decodeLiveResponse } from './lib/proto.js';
 import {
-  resolveKuaishou, getKuaishouPhoto, getKuaishouUser, getKuaishouLive,
+  resolveKuaishou, parseKuaishouUrl, getKuaishouPhoto, getKuaishouUser, getKuaishouLive,
   getKuaishouComments, getKuaishouReplies,
 } from './lib/kuaishou.js';
 import { SEEDS } from './seeds.js';
@@ -75,6 +75,30 @@ async function cached(ctx, key, ttl, producer) {
 
 const cacheKeyFor = (key) => new Request(`${CACHE_HOST}/${encodeURIComponent(key)}`, { method: 'GET' });
 
+// Cache entries are addressed by URL, so a 700-character signed share link or a
+// pasted profile URL would blow the key up. Long inputs keep a readable prefix
+// and collapse into a stable 53-bit hash.
+function hashKey(value) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+const keyOf = (value) => {
+  const s = String(value);
+  return s.length <= 280 ? s : `${s.slice(0, 120)}#${hashKey(s)}`;
+};
+
+/** Live pages are addressed by room id; the signed URL is only an input. */
+const ksRoomKey = (input) => parseKuaishouUrl(String(input || ''))?.id || keyOf(input);
+
+/** Cached read with an optional bypass, shared by every platform route. */
+const readThrough = (ctx, key, ttl, producer, fresh = false) => (fresh
+  ? producer()
+  : cached(ctx, keyOf(key), ttl, producer));
+
 /** Read a cached JSON payload without producing one. */
 async function cachePeek(key) {
   const hit = await caches.default.match(cacheKeyFor(key));
@@ -127,9 +151,10 @@ async function loadParsed(parsed, ctx) {
   if (!parsed) return null;
   if (parsed.platform === 'kuaishou') {
     if (parsed.type === 'video') return cached(ctx, `ks:photo:${parsed.id}`, 600, () => getKuaishouPhoto(parsed.id));
-    if (parsed.type === 'live') return cached(ctx, `ks:live:${parsed.url}`, 15, () => getKuaishouLive(parsed.url));
+    if (parsed.type === 'live') return cached(ctx, `ks:live:${ksRoomKey(parsed.url)}`, 15, () => getKuaishouLive(parsed.url));
     if (parsed.type === 'user') {
-      const data = await cached(ctx, `ks:user:${parsed.url}`, 300, () => getKuaishouUser(parsed.url));
+      // Same key as /api/ks/user so a paste and a direct query share one entry.
+      const data = await cached(ctx, keyOf(`ks:user:${parsed.url}`), 300, () => getKuaishouUser(parsed.url));
       return { ...data, resolved: { url: parsed.url } };
     }
     return null;
@@ -196,11 +221,8 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/aweme') {
     const id = (url.searchParams.get('id') || '').trim();
     if (!/^\d{8,}$/.test(id)) return json({ error: '作品 ID 不正确' }, 400);
-    const fresh = url.searchParams.get('fresh') === '1';
     // v2 key: the v1 entries predate video_id / CDN-safe URLs.
-    const data = fresh
-      ? await getAweme(id)
-      : await cached(ctx, `aweme:v2:${id}`, 600, () => getAweme(id));
+    const data = await readThrough(ctx, `aweme:v2:${id}`, 600, () => getAweme(id), url.searchParams.get('fresh') === '1');
     return json(data);
   }
 
@@ -216,10 +238,7 @@ async function handleApi(request, env, ctx) {
     if (!/^\d{8,}$/.test(id)) return json({ error: '作品 ID 不正确' }, 400);
     const cursor = intParam(url, 'cursor', 0);
     const count = Math.min(50, Math.max(1, intParam(url, 'count', 20)));
-    const fresh = url.searchParams.get('fresh') === '1';
-    const data = fresh
-      ? await getComments(id, cursor, count)
-      : await cached(ctx, `comments:${id}:${cursor}:${count}`, 300, () => getComments(id, cursor, count));
+    const data = await readThrough(ctx, `comments:${id}:${cursor}:${count}`, 300, () => getComments(id, cursor, count));
     return json(data);
   }
 
@@ -237,7 +256,7 @@ async function handleApi(request, env, ctx) {
     const q = (url.searchParams.get('q') || '').trim();
     if (!q) return json({ error: '请输入抖音号或主页链接' }, 400);
     if (q.length > 300) return json({ error: '输入内容过长', code: 'BAD_INPUT' }, 400);
-    const data = await cached(ctx, `user:${q}`, 600, async () => {
+    const data = await cached(ctx, keyOf(`user:${q}`), 600, async () => {
       const resolved = await resolveUser(q);
       const user = await getProfile(resolved.sec_uid);
       return { user, resolved: { source: resolved.source } };
@@ -250,16 +269,15 @@ async function handleApi(request, env, ctx) {
     if (!/^MS4wLjABAAAA[A-Za-z0-9_-]+$/.test(sec)) return json({ error: '用户参数不正确' }, 400);
     const cursor = intParam(url, 'cursor', 0);
     const count = Math.min(30, Math.max(1, intParam(url, 'count', 18)));
-    const fresh = url.searchParams.get('fresh') === '1';
-    const data = fresh
-      ? await getUserPosts(sec, cursor, count)
-      : await cached(ctx, `posts:${sec}:${cursor}:${count}`, 300, () => getUserPosts(sec, cursor, count));
+    const data = await readThrough(ctx, `posts:${sec}:${cursor}:${count}`, 300, () => getUserPosts(sec, cursor, count));
     return json(data);
   }
 
   if (path === '/api/live') {
     const rid = (url.searchParams.get('rid') || '').replace(/\D/g, '');
     if (!/^\d{5,}$/.test(rid)) return json({ error: '直播间 ID 不正确' }, 400);
+    // Live payloads are the most time-sensitive thing here; 15s is a compromise
+    // between freshness and not hammering the upstream on every page view.
     const data = await cached(ctx, `live:${rid}`, 15, () => getLiveRoom(rid));
     return json(data);
   }
@@ -280,10 +298,7 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/ks/photo') {
     const id = (url.searchParams.get('id') || '').trim();
     if (!/^[A-Za-z0-9_.-]{6,}$/.test(id)) return json({ error: '快手作品 ID 不正确' }, 400);
-    const fresh = url.searchParams.get('fresh') === '1';
-    const data = fresh
-      ? await getKuaishouPhoto(id)
-      : await cached(ctx, `ks:photo:${id}`, 600, () => getKuaishouPhoto(id));
+    const data = await readThrough(ctx, `ks:photo:${id}`, 600, () => getKuaishouPhoto(id), url.searchParams.get('fresh') === '1');
     return json(data);
   }
 
@@ -291,7 +306,7 @@ async function handleApi(request, env, ctx) {
     const q = (url.searchParams.get('q') || '').trim();
     if (!q) return json({ error: '请输入快手号或主页链接' }, 400);
     if (q.length > 2000) return json({ error: '输入内容过长', code: 'BAD_INPUT' }, 400);
-    const data = await cached(ctx, `ks:user:${q}`, 300, () => getKuaishouUser(q));
+    const data = await cached(ctx, keyOf(`ks:user:${q}`), 300, () => getKuaishouUser(q));
     // Opening a work from the grid is the next thing this visitor does; warm
     // the first few so the click does not wait on an upstream round trip.
     for (const post of (data.posts || []).filter((p) => p.type === 'video').slice(0, 3)) {
@@ -320,10 +335,9 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/ks/live') {
     const id = (url.searchParams.get('id') || '').trim().slice(0, 2000);
     if (!id) return json({ error: '快手直播间 ID 不正确' }, 400);
-    const fresh = url.searchParams.get('fresh') === '1';
-    const data = fresh
-      ? await getKuaishouLive(id)
-      : await cached(ctx, `ks:live:${id}`, 15, () => getKuaishouLive(id));
+    // A live share URL carries ~700 characters of signature; key off the room
+    // id instead so refreshes and re-pastes land on the same cache entry.
+    const data = await readThrough(ctx, `ks:live:${ksRoomKey(id)}`, 15, () => getKuaishouLive(id), url.searchParams.get('fresh') === '1');
     return json(data);
   }
 

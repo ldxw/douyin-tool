@@ -520,6 +520,9 @@ svg { display: block; }
 .p-stat { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
 .p-stat b { font-size: 15.5px; font-weight: 750; letter-spacing: -.02em; }
 .p-stat span { font-size: 10.5px; color: var(--muted); }
+.dm-empty.dm-off { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; text-align: left; }
+.dm-empty.dm-off b { font-size: 13px; color: var(--text); font-weight: 700; }
+.dm-empty.dm-off span { font-size: 12px; line-height: 1.65; color: var(--muted); }
 .p-stat-note { font-size: 11.5px; color: var(--muted); line-height: 1.5; align-self: center; }
 .p-live-btn { margin-left: auto; align-self: flex-start; }
 
@@ -624,6 +627,7 @@ svg { display: block; }
 .dm-status { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--muted); margin-left: auto; }
 .dm-status .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
 .dm-status .dot.warn { background: var(--amber); }
+.dm-tabs[hidden] { display: none !important; }
 .dm-tabs { display: flex; gap: 2px; padding: 7px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .dm-tab { padding: 4px 9px; border-radius: 7px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .dm-tab.active { background: var(--bg-soft); color: var(--text); font-weight: 600; }

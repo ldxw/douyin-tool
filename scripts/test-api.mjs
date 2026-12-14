@@ -76,6 +76,35 @@ if (!process.env.SKIP_LIVE) {
   }
 }
 
+// ---- Kuaishou (guest SSR + H5 REST, no signature) ----
+// Ids are canonical, not short links: short links expire and would make CI flaky.
+const KS_PHOTO = '5259923052565676944';
+const ksShare = await post('/api/parse', { text: 'https://www.kuaishou.com/short-video/3xmy6jghjywn8dq 复制此消息，打开【快手】直接观看！' });
+ok('ks parse share text', ksShare.data?.platform === 'kuaishou' && ksShare.data?.type === 'video' && ksShare.data?.id === '3xmy6jghjywn8dq', `${ksShare.data?.id}`);
+
+const ksPhoto = await get(`/api/ks/photo?id=${KS_PHOTO}`);
+ok('ks photo', ksPhoto.res.ok && ksPhoto.data?.stats?.digg > 0 && ksPhoto.data?.video?.default_url?.startsWith('https://'), `${ksPhoto.data?.stats?.digg} likes, ${ksPhoto.ms}ms`);
+
+const ksFull = await post('/api/parse?full=1', { text: `https://c.kuaishou.com/fw/photo/3xmy6jghjywn8dq` });
+ok('ks full=1 single round trip', ksFull.data?.data?.id === KS_PHOTO && ksFull.data?.data?.stats?.comment > 0, `${ksFull.data?.data?.stats?.comment} comments`);
+
+const ksComments = await get(`/api/ks/comments?id=${KS_PHOTO}`);
+const ksItems = ksComments.data?.comments || [];
+ok('ks comments', ksComments.res.ok && ksItems.length > 0 && ksComments.data?.total > 0, `${ksItems.length} / total ${ksComments.data?.total}, ${ksComments.ms}ms`);
+ok('ks comment shape', ksItems.every((c) => typeof c.text === 'string' && c.user?.nickname && !('reply_to' in c && c.reply_to === undefined)));
+
+const ksRoot = ksItems.find((c) => c.reply_total > 0 && (c.sub_comments?.length || 0) < c.reply_total);
+if (ksRoot) {
+  const ksReplies = await get(`/api/ks/replies?id=${KS_PHOTO}&comment_id=${ksRoot.id}`);
+  ok('ks level-2 replies', ksReplies.res.ok && ksReplies.data?.comments?.length > 0, `${ksReplies.data?.comments?.length} replies, total ${ksReplies.data?.total}`);
+} else console.log('• no ks comment needed a reply fetch; skipped');
+
+// Bare KwaiId cannot open a profile page — the route must explain that, not 500.
+const ksBareUser = await get('/api/ks/user?q=iiiuu34666999');
+ok('ks bare id explains share-link need', ksBareUser.res.status === 400 && ksBareUser.data?.code === 'NEED_SHARE_LINK', `HTTP ${ksBareUser.res.status}`);
+const ksBadPhoto = await get('/api/ks/photo?id=%20');
+ok('ks photo param guard', ksBadPhoto.res.status === 400, `HTTP ${ksBadPhoto.res.status}`);
+
 // Security / input guards
 const foreign = await post('/api/parse', { text: 'https://example.com/video/1234567890' });
 ok('reject non-douyin url', foreign.res.status === 400 && foreign.data?.code === 'BAD_INPUT', `HTTP ${foreign.res.status}`);

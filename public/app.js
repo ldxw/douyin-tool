@@ -229,7 +229,7 @@ function fmtBytes(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 let downloadProgressHideTimer = null;
-function downloadProgressShow(name, stage = '连接抖音 CDN…') {
+function downloadProgressShow(name, stage = '连接平台 CDN…') {
   const panel = $('#download-progress');
   if (!panel) return;
   clearTimeout(downloadProgressHideTimer);
@@ -364,7 +364,7 @@ function openDirect(url, name = '', btn = null) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  toast('已打开抖音 CDN 直链，可右键 / 长按保存', 'ok');
+  toast('已打开平台 CDN 直链，可右键 / 长按保存', 'ok');
 }
 
 async function api(path, opts = {}) {
@@ -580,8 +580,18 @@ function restoreViewCache(name) {
       return true;
     }
     if (name === 'live' && entry.room?.room_id) {
-      state.lastLiveRid = entry.rid || entry.room.web_rid || '';
-      $('#live-input').value = state.lastLiveRid;
+      if (entry.room.platform === 'kuaishou') {
+        // Show the short room id again, but keep the signed URL it came from so
+        // pressing 进入 after a reload still resolves.
+        state.ksLiveUrls = state.ksLiveUrls || {};
+        const key = entry.room.web_rid || entry.rid || '';
+        if (/^https?:/i.test(entry.rid || '')) state.ksLiveUrls[key] = entry.rid;
+        state.lastLiveRid = key;
+        $('#live-input').value = key;
+      } else {
+        state.lastLiveRid = entry.rid || entry.room.web_rid || '';
+        $('#live-input').value = state.lastLiveRid;
+      }
       renderLive(entry.room);
       toast('已恢复上次直播间结果', 'ok');
       return true;
@@ -909,7 +919,7 @@ async function loadAweme(id, historyValue = '', platform = '', preloaded = null)
 async function doParse(text = null) {
   const input = $('#parse-input');
   const value = String(text ?? input.value ?? '').trim();
-  if (!value) { toast('先粘贴一条抖音分享口令或链接', 'err'); input.focus(); return; }
+  if (!value) { toast('先粘贴一条抖音或快手的分享口令 / 链接', 'err'); input.focus(); return; }
   state.lastParseText = value;
   const historyValue = historyUrlFromInput(value);
   showError($('#parse-error'), '');
@@ -1016,7 +1026,7 @@ function commentHtml(c) {
   return `<div class="comment" data-cid="${esc(c.id)}">
     ${avatarTag(c.user?.avatar, c.user?.nickname, 's34')}
     <div class="c-body">
-      <div class="c-name">${esc(c.user?.nickname || '抖音用户')}${c.is_author ? '<span class="author-tag">作者</span>' : ''}</div>
+      <div class="c-name">${esc(c.user?.nickname || `${platName(state.aweme?.platform)}用户`)}${c.is_author ? '<span class="author-tag">作者</span>' : ''}</div>
       ${c.text ? `<p class="c-text">${richText(c.text)}</p>` : ''}
       ${commentMediaHtml(c)}
       <div class="c-meta">
@@ -1105,7 +1115,7 @@ function replyHtml(c) {
   return `<div class="reply">
     ${avatarTag(c.user?.avatar, c.user?.nickname, 's34')}
     <div class="c-body">
-      <div class="c-name">${esc(c.user?.nickname || '抖音用户')}${c.is_author ? '<span class="author-tag">作者</span>' : ''}</div>
+      <div class="c-name">${esc(c.user?.nickname || `${platName(state.aweme?.platform)}用户`)}${c.is_author ? '<span class="author-tag">作者</span>' : ''}</div>
       ${c.text ? `<p class="c-text">${richText(c.text)}</p>` : ''}
       ${commentMediaHtml(c)}
       <div class="c-meta"><span>${esc(fmtTime(c.create_time))}</span>${c.ip_label ? `<span>${esc(c.ip_label)}</span>` : ''}<span>${ICON.heart} ${fmt(c.likes)}</span></div>
@@ -1336,7 +1346,7 @@ async function loadUser(q, preloadedUser = null) {
       type: 'user',
       value: userValue,
       label: data.user.nickname || userValue,
-      sub: data.user.unique_id ? `抖音号 ${data.user.unique_id}` : '抖音账号',
+      sub: data.user.unique_id ? `${platName(data.user.platform)}号 ${data.user.unique_id}` : `${platName(data.user.platform)}账号`,
     });
     renderProfile(data.user);
     saveViewCache('user', { query: userValue, user: data.user, posts: state.posts, cursor: 0, hasMore: false });
@@ -1428,7 +1438,7 @@ function renderBatchModal() {
   const okRows = rows.filter((r) => r.urls.length);
   $('#modal-body').innerHTML = `
     <h2 class="modal-title">批量直链 · ${okRows.length} 个作品</h2>
-    <p class="modal-sub">全部直连抖音 CDN。浏览器可能拦截连续弹窗，可先复制链接到下载工具。</p>
+    <p class="modal-sub">全部直连平台 CDN。浏览器可能拦截连续弹窗，可先复制链接到下载工具。</p>
     <div class="modal-list">
       ${rows.map((r, i) => `<div class="modal-item">
         <div class="mi-title">${esc((r.desc || '').slice(0, 36))}<div class="mi-sub">${r.type === 'images' ? `图文 · ${r.urls.length} 张` : r.type === 'video' ? '视频 · 最高画质' : `失败：${esc(r.error || '')}`}</div></div>
@@ -1517,7 +1527,7 @@ function renderLive(room) {
       </div>
       <div class="danmaku-card">
         <div class="danmaku-head">
-          <h3>实时弹幕</h3>
+          <h3>${danmakuOff ? '弹幕' : '实时弹幕'}</h3>
           <span class="dm-status" id="dm-status"><span class="dot ${danmakuOff ? 'warn' : ''}"></span><span>${danmakuOff ? '暂不支持' : '连接中'}</span></span>
         </div>
         <div class="dm-tabs" ${danmakuOff ? 'hidden' : ''}>
@@ -1527,9 +1537,9 @@ function renderLive(room) {
           <button class="dm-tab" type="button" data-dm-filter="enter">进场</button>
         </div>
         <div class="dm-list" id="dm-list"><div class="dm-empty">${danmakuOff
-          ? '快手弹幕只对 App 内客户端开放，第三方连接会被网关直接断开；画面、在线人数和画质都正常。'
+          ? '<b>快手弹幕暂未开放</b><span>快手弹幕网关只接受 App 内客户端，第三方连接会被直接断开。画面、在线人数与画质不受影响。</span>'
           : (live ? '正在连接弹幕…' : '直播已结束')}</div></div>
-        <div class="dm-foot"><span class="dot"></span>游客模式 · 仅观看，不发送弹幕</div>
+        ${danmakuOff ? '' : '<div class="dm-foot"><span class="dot"></span>游客模式 · 仅观看，不发送弹幕</div>'}
       </div>
     </div>`;
   state.liveMessages = [];
@@ -1560,7 +1570,9 @@ async function loadLive(q, preloadedRoom = null) {
   beginLoading();
   let rid = '';
   let key = input;
-  let platform = detectPlatform(input);
+  let platform = detectPlatform(input)
+    // A bare Kuaishou room id carries no domain; the session map still knows it.
+    || (state.ksLiveUrls?.[input] ? 'kuaishou' : '');
   try {
     // Accept a bare URL as well as the whole share text from the app
     // ("...正在直播... https://v.douyin.com/xxxx/ ..."). Let the server extract it.
@@ -1920,7 +1932,7 @@ function bindInputs() {
   });
   $('#user-btn')?.addEventListener('click', () => {
     const q = $('#user-input').value.trim();
-    if (!q) { toast('输入抖音号或主页链接', 'err'); return; }
+    if (!q) { toast('输入抖音号，或粘贴快手主页链接', 'err'); return; }
     loadUser(q);
   });
   $('#user-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#user-btn')?.click(); } });
