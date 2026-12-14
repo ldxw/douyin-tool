@@ -3,6 +3,7 @@ import { signUrl } from './secsdk.js';
 import { DEVICE, webParams } from './device.js';
 import { SEEDS } from '../seeds.js';
 import { LIVE_GUARD } from '../live-guard.js';
+import { normalizeHotList } from './hot.js';
 
 export const WWW = 'https://www.douyin.com';
 export const LIVE = 'https://live.douyin.com';
@@ -828,4 +829,71 @@ export async function fetchLiveMessages(room, cursor = '', internalExt = '') {
     }
   }
   throw lastError instanceof DouyinError ? lastError : new DouyinError('弹幕连接失败', 'LIVE_IM_FAIL', 502);
+}
+
+/* ------------------------------------------------------------------ */
+/* 热榜（热门话题）                                                     */
+/* ------------------------------------------------------------------ */
+
+const HOT_FIELDS = [
+  ['device_platform', 'webapp'],
+  ['aid', '6383'],
+  ['channel', 'channel_pc_web'],
+  ['detail_list', '1'],
+];
+
+/** 老版 billboard 接口：只有 word + hot_value，作为主源的兜底。 */
+async function hotSearchFallback() {
+  const res = await fetch('https://www.iesdouyin.com/web/api/v2/hotsearch/billboard/word/', {
+    headers: {
+      accept: 'application/json, text/plain, */*',
+      'accept-language': 'zh-CN,zh;q=0.9',
+      'user-agent': DEVICE.ua,
+      referer: `${WWW}/`,
+    },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new DouyinError(`热榜兜底接口 HTTP ${res.status}`, 'UPSTREAM_HTTP', 502);
+  const json = await res.json();
+  return Array.isArray(json?.word_list) ? json.word_list : [];
+}
+
+/**
+ * 抖音热榜。主源走站点统一的签名通道（abogus + secsdk），
+ * 主源空/失败时切老版 billboard 接口，两路都空才报错。
+ */
+export async function getHotSearch({ limit = 50, timeout = 9000 } = {}) {
+  let list = [];
+  let activeTime = 0;
+  let primaryError = null;
+
+  try {
+    const json = await signedGet('/aweme/v1/web/hot/search/list/', {
+      fields: HOT_FIELDS,
+      referer: `${WWW}/hot`,
+      timeout,
+      retries: 1,
+    });
+    list = json?.data?.word_list || json?.word_list || [];
+    activeTime = num(json?.data?.active_time ?? json?.active_time);
+  } catch (err) {
+    primaryError = err;
+  }
+
+  if (!list.length) {
+    try {
+      list = await hotSearchFallback();
+    } catch (err) {
+      throw primaryError instanceof DouyinError ? primaryError : err;
+    }
+  }
+  if (!list.length) throw new DouyinError('热榜暂时取不到，稍后再试', 'HOT_UNAVAILABLE', 502);
+
+  const data = normalizeHotList('douyin', list, { activeTime, limit });
+  data.fetched_at = Math.floor(Date.now() / 1000);
+  if (!data.updated_at) {
+    // 兜底源没有 active_time，用条目里最新的事件时间，避免前端显示 1970。
+    data.updated_at = list.reduce((max, item) => Math.max(max, num(item?.event_time)), 0);
+  }
+  return data;
 }

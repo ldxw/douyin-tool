@@ -31,8 +31,8 @@
   <link rel="apple-touch-icon" href="/favicon.svg">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="preconnect" href="https://www.iesdouyin.com" crossorigin>
-  <script src="/theme.js?v=1.4.4"></script>
-  <link rel="stylesheet" href="/styles.css?v=1.4.4">
+  <script src="/theme.js?v=1.5.0"></script>
+  <link rel="stylesheet" href="/styles.css?v=1.5.0">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -129,6 +129,7 @@
       <button class="tab active" id="tab-parse" data-tab="parse" type="button" role="tab" aria-selected="true" aria-controls="view-parse" tabindex="0">作品解析</button>
       <button class="tab" id="tab-user" data-tab="user" type="button" role="tab" aria-selected="false" aria-controls="view-user" tabindex="-1">账号作品</button>
       <button class="tab" id="tab-live" data-tab="live" type="button" role="tab" aria-selected="false" aria-controls="view-live" tabindex="-1">直播 / 弹幕</button>
+      <button class="tab" id="tab-hot" data-tab="hot" type="button" role="tab" aria-selected="false" aria-controls="view-hot" tabindex="-1">热榜</button>
     </nav>
 
     <div class="top-actions">
@@ -279,6 +280,36 @@
     <p><strong>小黄鸭工具站</strong> · <a href="https://dytool.cc.cd/">dytool.cc.cd</a> · 下载 / 预览直连平台 CDN · 游客 Cookie，无需登录</p>
     <p class="muted">仅用于个人学习与内容备份，请尊重创作者版权。最近记录与 30 分钟解析缓存仅保存在你当前浏览器。 <a href="https://github.com/xhynice/douyin-tool-cloudflare" target="_blank" rel="noopener noreferrer">开源地址</a></p>
   </footer>
+  <!-- ============ 热榜 ============ -->
+  <section id="view-hot" class="view" role="tabpanel" aria-labelledby="tab-hot">
+    <div class="section-head">
+      <div>
+        <h2>平台热榜</h2>
+        <p>抖音热门话题榜，5 分钟更新一次。榜单是「话题」而不是作品，点开直达抖音原站；快手热榜需要登录票据，暂未开放。</p>
+      </div>
+    </div>
+
+    <div class="hot-bar">
+      <div class="seg" role="tablist" aria-label="热榜平台">
+        <button class="seg-btn active" type="button" role="tab" aria-selected="true" data-hot-platform="douyin">抖音热榜</button>
+        <button class="seg-btn" type="button" role="tab" aria-selected="false" data-hot-platform="kuaishou" disabled title="快手热榜需要登录票据，暂未开放">快手热榜<em>待接入</em></button>
+      </div>
+      <div class="hot-meta">
+        <span id="hot-time">正在加载…</span>
+        <button class="icon-btn hot-refresh" id="hot-refresh" type="button" aria-label="刷新热榜" title="刷新热榜">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4.5V9h-4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <p class="hot-stale" id="hot-stale" hidden>上游限流，这是最近一次成功的榜单</p>
+
+    <div class="card hot-card">
+      <ol class="hot-list" id="hot-list" role="list" aria-live="polite"></ol>
+      <div class="hot-foot">数据来自抖音公开接口，仅展示话题与热度值，不含任何用户信息。</div>
+    </div>
+  </section>
+
 </main>
 
 <div id="download-progress" class="download-progress" hidden role="status" aria-live="polite">
@@ -301,6 +332,6 @@
   </div>
 </div>
 
-<script type="module" src="/app.js?v=1.4.4"></script>
+<script type="module" src="/app.js?v=1.5.0"></script>
 </body>
 </html>

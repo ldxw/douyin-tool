@@ -1,7 +1,7 @@
 import {
   DouyinError, resolveShare, getAweme, getComments, getReplies,
   resolveUser, getProfile, getUserPosts, getLiveRoom, fetchLiveMessages,
-  resolveVideoCdn, seedHealth,
+  resolveVideoCdn, seedHealth, getHotSearch,
 } from './lib/douyin.js';
 import { decodeLiveResponse } from './lib/proto.js';
 import {
@@ -135,7 +135,51 @@ const READ_ROUTES = new Set([
   '/api/health', '/api/aweme', '/api/comments', '/api/replies',
   '/api/user', '/api/user/posts', '/api/live', '/api/live/messages', '/api/video-url',
   '/api/ks/photo', '/api/ks/user', '/api/ks/live', '/api/ks/comments', '/api/ks/replies',
+  '/api/hot',
 ]);
+
+/* ------------------------------------------------------------------ */
+/* 热榜：5 分钟边缘缓存 + 一天内的 LKG 快照，上游抖动时降级不报错      */
+/* ------------------------------------------------------------------ */
+
+const HOT_PLATFORMS = new Set(['douyin']);
+const HOT_KEY = (platform) => `hot:${platform}:v1`;
+const HOT_LAST = (platform) => `hot:${platform}:last`;
+const HOT_TTL = 300;
+const HOT_LAST_TTL = 86_400;
+const HOT_FRESH_GAP = 60_000;
+const hotFresh = new Map();
+
+/** fresh=1 是「手动刷新」，按 IP 限到 60 秒一次，避免被脚本打穿。 */
+function allowHotRefresh(request) {
+  const ip = request.headers.get('cf-connecting-ip') || 'local';
+  const now = Date.now();
+  const at = hotFresh.get(ip) || 0;
+  if (now - at < HOT_FRESH_GAP) return false;
+  if (hotFresh.size > 2000) {
+    for (const [key, time] of hotFresh) if (now - time >= HOT_FRESH_GAP) hotFresh.delete(key);
+  }
+  hotFresh.set(ip, now);
+  return true;
+}
+
+/** 取热榜：命中缓存直接返回；上游失败就回退到最近一次成功的快照。 */
+async function loadHot(ctx, platform, fresh) {
+  try {
+    const data = fresh
+      ? await getHotSearch()
+      : await cached(ctx, HOT_KEY(platform), HOT_TTL, async () => {
+        const payload = await getHotSearch();
+        ctx.waitUntil(cached(ctx, HOT_LAST(platform), HOT_LAST_TTL, async () => payload).catch(() => null));
+        return payload;
+      });
+    return { ...data, stale: false };
+  } catch (err) {
+    const last = await cachePeek(HOT_LAST(platform));
+    if (last) return { ...last, stale: true };
+    throw err;
+  }
+}
 
 const KUAISHOU_HINT = /kuaishou\.com|gifshow\.com|chenzhongtech\.com/i;
 
@@ -344,10 +388,31 @@ async function handleApi(request, env, ctx) {
     return json(data);
   }
 
+  if (path === '/api/hot') {
+    const platform = (url.searchParams.get('platform') || 'douyin').toLowerCase();
+    if (!HOT_PLATFORMS.has(platform)) {
+      return json({ error: '这个平台的热榜还在接入', code: 'PLATFORM_NOT_READY' }, 400);
+    }
+    const wantsFresh = url.searchParams.get('fresh') === '1';
+    if (wantsFresh && !allowHotRefresh(request)) {
+      return json({ error: '刚刷新过，60 秒后再试', code: 'FRESH_RATE_LIMITED' }, 429, { 'retry-after': '60' });
+    }
+    const data = await loadHot(ctx, platform, wantsFresh);
+    return json(data, 200, {
+      'cache-control': 'public, max-age=120, s-maxage=300',
+      'x-hot-stale': data.stale ? '1' : '0',
+    });
+  }
+
   return json({ error: 'Not Found' }, 404);
 }
 
 export default {
+  /** 5 分钟一次预热热榜，用户请求永远命中缓存。 */
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(loadHot(ctx, 'douyin', true).catch(() => null));
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {

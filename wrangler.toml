@@ -10,3 +10,7 @@ routes = [
 [assets]
 directory = "./public"
 binding = "ASSETS"
+
+# 热榜预热：5 分钟一次，用户请求直接吃边缘缓存。
+[triggers]
+crons = ["*/5 * * * *"]

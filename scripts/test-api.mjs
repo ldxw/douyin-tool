@@ -94,6 +94,18 @@ ok('ks atlas per-image size', (ksAtlas.data?.images || []).every((img) => /^http
 const ksFull = await post('/api/parse?full=1', { text: `https://c.kuaishou.com/fw/photo/3xmy6jghjywn8dq` });
 ok('ks full=1 single round trip', ksFull.data?.data?.id === KS_PHOTO && ksFull.data?.data?.stats?.comment > 0, `${ksFull.data?.data?.stats?.comment} comments`);
 
+const hot = await get('/api/hot?platform=douyin');
+const hotItems = hot.data?.items || [];
+ok('hot list', hot.res.ok && hotItems.length >= 20 && hotItems[0].rank === 1 && hotItems.every((it, i) => it.rank === i + 1), `${hotItems.length} items, ${hot.ms}ms`);
+ok('hot item shape', hotItems.every((it) => it.title && /^https:\/\/www\.douyin\.com\/hot/.test(it.url)));
+
+const hotBadPlatform = await get('/api/hot?platform=kuaishou');
+ok('hot platform guard', hotBadPlatform.res.status === 400, `HTTP ${hotBadPlatform.res.status}`);
+
+await get('/api/hot?platform=douyin&fresh=1');
+const hotFresh = await get('/api/hot?platform=douyin&fresh=1');
+ok('hot refresh throttle', hotFresh.res.status === 429, `HTTP ${hotFresh.res.status}`);
+
 const ksComments = await get(`/api/ks/comments?id=${KS_PHOTO}`);
 const ksItems = ksComments.data?.comments || [];
 ok('ks comments', ksComments.res.ok && ksItems.length > 0 && ksComments.data?.total > 0, `${ksItems.length} / total ${ksComments.data?.total}, ${ksComments.ms}ms`);

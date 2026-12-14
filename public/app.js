@@ -25,6 +25,9 @@ const state = {
   liveErrors: 0,
   hls: null,
   liveQuality: '',
+  hot: null,
+  hotAt: 0,
+  hotLoading: false,
   lastParseText: '',
   userQuery: '',
   historyModalType: '',
@@ -763,7 +766,7 @@ document.addEventListener('focusin', (e) => {
 });
 
 /* ================= view / theme ================= */
-const VIEW_TITLES = { parse: '作品解析', user: '账号作品', live: '直播 / 弹幕' };
+const VIEW_TITLES = { parse: '作品解析', user: '账号作品', live: '直播 / 弹幕', hot: '平台热榜' };
 function switchView(name, { focus = false } = {}) {
   if (!VIEW_TITLES[name]) name = 'parse';
   state.view = name;
@@ -787,10 +790,152 @@ function switchView(name, { focus = false } = {}) {
     scheduleLive(800);
   }
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (name === 'hot') ensureHot();
   if (focus) {
-    const input = name === 'parse' ? $('#parse-input') : name === 'user' ? $('#user-input') : $('#live-input');
+    const input = name === 'parse' ? $('#parse-input') : name === 'user' ? $('#user-input') : name === 'live' ? $('#live-input') : null;
     setTimeout(() => input?.focus(), 120);
   }
+}
+
+
+/* ================= 热榜 ================= */
+const HOT_CACHE_KEY = 'hot:douyin:v1';
+const HOT_CACHE_TTL = 10 * 60 * 1000;
+
+/** 热度值缩写：1204.3万 / 1.2亿；小于一万给原值。 */
+function hotValue(n) {
+  const v = Number(n) || 0;
+  if (!v) return '';
+  if (v >= 1e8) return `${(v / 1e8).toFixed(1).replace(/\.0$/, '')}亿`;
+  if (v >= 1e4) return `${(v / 1e4).toFixed(1).replace(/\.0$/, '')}万`;
+  return String(v);
+}
+
+function hotClock(ts) {
+  const seconds = Number(ts) || 0;
+  if (!seconds) return '';
+  const d = new Date(seconds * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `更新于 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function readHotCache() {
+  try {
+    const raw = sessionStorage.getItem(HOT_CACHE_KEY);
+    if (!raw) return null;
+    const { at, data } = JSON.parse(raw);
+    if (!data?.items?.length || Date.now() - at > HOT_CACHE_TTL) return null;
+    state.hotAt = at;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function writeHotCache(data) {
+  try { sessionStorage.setItem(HOT_CACHE_KEY, JSON.stringify({ at: state.hotAt, data })); } catch { /* quota */ }
+}
+
+function renderHotSkeleton(rows = 8) {
+  const list = $('#hot-list');
+  if (!list) return;
+  list.innerHTML = Array.from({ length: rows }, () => '<li class="hot-item hot-sk" aria-hidden="true"><span class="hot-no"></span><span class="hot-main"><span class="hot-sk-line"></span></span></li>').join('');
+}
+
+function renderHot() {
+  const list = $('#hot-list');
+  if (!list) return;
+  const data = state.hot;
+  const items = data?.items || [];
+  if (!items.length) {
+    list.innerHTML = `<li class="hot-empty">${esc(data?.error || '榜单暂时取不到，稍后再试')}</li>`;
+  } else {
+    list.innerHTML = items.map((it) => {
+      const top = it.rank <= 3 ? it.rank : 0;
+      return `<li class="hot-item" data-top="${top}">
+        <span class="hot-no">${top ? `<span class="hot-badge">${top}</span>` : it.rank}</span>
+        <a class="hot-main" href="${esc(it.url || 'https://www.douyin.com/hot')}" target="_blank" rel="noopener noreferrer">
+          <span class="hot-title">${esc(it.title)}</span>${it.hot_label ? `<span class="hot-tag">${esc(it.hot_label)}</span>` : ''}
+        </a>
+        <span class="hot-heat">${hotValue(it.hot_value)}</span>
+        <button class="icon-btn hot-copy" type="button" data-hot-copy="${esc(it.title)}" aria-label="复制关键词：${esc(it.title)}" title="复制关键词">${ICON.copy}</button>
+      </li>`;
+    }).join('');
+  }
+  const time = $('#hot-time');
+  if (time) time.textContent = hotClock(data?.fetched_at || data?.updated_at) || '刚刚更新';
+  $('#hot-stale')?.toggleAttribute('hidden', !data?.stale);
+}
+
+async function loadHot({ fresh = false } = {}) {
+  if (state.hotLoading) return;
+  state.hotLoading = true;
+  const btn = $('#hot-refresh');
+  btn?.classList.add('spinning');
+  btn?.setAttribute('disabled', '');
+  if (!state.hot) renderHotSkeleton();
+  try {
+    const data = await api(`/api/hot?platform=douyin${fresh ? '&fresh=1' : ''}`, { timeout: 12000 });
+    state.hot = data;
+    state.hotAt = Date.now();
+    writeHotCache(data);
+  } catch (err) {
+    if ('FRESH_RATE_LIMITED' === err.code) toast('刚刷新过，60 秒后再试', 'err');
+    else if (!state.hot) state.hot = { items: [], error: err.message };
+    else toast(err.message, 'err');
+  } finally {
+    state.hotLoading = false;
+    btn?.classList.remove('spinning');
+    btn?.removeAttribute('disabled');
+    renderHot();
+  }
+}
+
+/** 进入热榜 Tab 才取数据；10 分钟内复用 sessionStorage，切来切去不重复请求。 */
+function ensureHot() {
+  if (state.hot || state.hotLoading) return;
+  const cachedHit = readHotCache();
+  if (cachedHit) {
+    state.hot = cachedHit;
+    renderHot();
+    return;
+  }
+  loadHot();
+}
+
+/** 首屏空闲时悄悄预热一次，用户点进来基本是秒开。 */
+function prefetchHot() {
+  if (state.hot || state.hotLoading) return;
+  if (navigator.connection?.saveData) return;
+  const cachedHit = readHotCache();
+  if (cachedHit) { state.hot = cachedHit; return; }
+  api('/api/hot?platform=douyin', { timeout: 12000 })
+    .then((data) => {
+      if (state.hot) return;
+      state.hot = data;
+      state.hotAt = Date.now();
+      writeHotCache(data);
+    })
+    .catch(() => { /* 预热失败静默，等用户真的点进来再说 */ });
+}
+
+async function copyHotWord(word) {
+  try {
+    await navigator.clipboard.writeText(word);
+    toast('已复制关键词，去抖音搜一下', 'ok');
+  } catch {
+    toast('复制失败，请手动选择文本', 'err');
+  }
+}
+
+function bindHot() {
+  $('#hot-refresh')?.addEventListener('click', () => loadHot({ fresh: true }));
+  $('#hot-list')?.addEventListener('click', (e) => {
+    const copy = e.target.closest('[data-hot-copy]');
+    if (!copy) return;
+    e.preventDefault();
+    copyHotWord(copy.dataset.hotCopy || '');
+  });
 }
 
 function setTheme(theme, { persist = true } = {}) {
@@ -2285,6 +2430,9 @@ function init() {
   try { state.parseEmptyHtml = $('#parse-empty')?.outerHTML || ''; } catch { state.parseEmptyHtml = ''; }
   initShell();
   bindInputs();
+  bindHot();
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
+  idle(() => prefetchHot());
   setTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light', { persist: false });
 }
 

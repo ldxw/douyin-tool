@@ -34,6 +34,7 @@
 
 ## 功能
 
+- **热榜**：抖音热门话题榜（`/api/hot`），5 分钟更新，热度值 / 爆热新沸角标 / 复制关键词；主题词直接跳抖音原站，不做站内二次解析。
 - **一键解析**：一个输入框判断平台——粘贴抖音分享口令、`v.douyin.com` 短链、`douyin.com/video|note` 链接，或快手 `v.kuaishou.com` / `www.kuaishou.com/f/` 短链，直接出作品、账号或直播间结果，不需要先选平台再选类型。
 - **作品解析**：识别作品 ID，`?full=1` 一次往返同时返回「解析结果 + 详情」。
 - **视频**：封面、原声、15 档官方画质（H.264 / H.265 / 带水印原片），可预览或下载。
@@ -259,6 +260,7 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 | GET | `/api/health` | 健康检查、种子数量 |
 | POST | `/api/parse` | body `{ "text": "分享口令或链接" }`；`?full=1` 同时返回详情（推荐） |
 | GET | `/api/aweme?id=&fresh=` | 作品详情（视频 / 图文 / 音频 / 画质 / `video_id`） |
+| GET | `/api/hot?platform=douyin&fresh=` | 抖音热榜（话题、热度值、原站落地页）；`fresh=1` 手动刷新，按 IP 限 60 秒 |
 | GET | `/api/comments?id=&cursor=&count=&fresh=` | 一级评论（含 `text` / `sticker` / `images`） |
 | GET | `/api/replies?id=&comment_id=&cursor=&count=` | 二级回复 |
 | GET | `/api/user?q=` | 抖音号 / 主页链接 / sec_uid |
