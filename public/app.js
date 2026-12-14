@@ -52,6 +52,7 @@ const ICON = {
 
 const FALLBACK_AVATAR = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="32" fill="#eceff3"/><circle cx="32" cy="26" r="11" fill="#98a2b3"/><path d="M10 60c1.5-13 10-20 22-20s20.5 7 22 20" fill="#98a2b3"/></svg>');
 const FALLBACK_COVER = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 160"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe3ea"/><stop offset="1" stop-color="#e9f6f8"/></linearGradient></defs><rect width="120" height="160" fill="url(#g)"/><circle cx="60" cy="72" r="24" fill="#fe2c55" opacity=".35"/><path d="M56 58v28l24-14-24-14Z" fill="#fff"/></svg>');
+const FALLBACK_LIVE = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><defs><linearGradient id="lb" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff3f0"/><stop offset="1" stop-color="#f2f7fb"/></linearGradient></defs><rect width="120" height="120" fill="url(#lb)"/><rect x="28" y="42" width="48" height="36" rx="11" fill="#fe2c55" opacity=".16"/><path d="M76 51l14-7v32l-14-7Z" fill="#fe2c55" opacity=".26"/><circle cx="52" cy="60" r="8" fill="#fe2c55" opacity=".3"/><circle cx="88" cy="31" r="5" fill="#fe2c55" opacity=".55"/></svg>');
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => {
@@ -1372,7 +1373,7 @@ function renderLive(room) {
   const active = room.streams.find((s) => s.quality === state.liveQuality) || room.streams[0] || {};
   $('#live-result').innerHTML = `
     <div class="live-room-card">
-      <img class="lr-cover" src="${esc(room.cover || room.owner?.avatar || '')}" alt="${esc(room.title || '直播间封面')}" loading="lazy" referrerpolicy="no-referrer" data-fallback="${esc(room.owner?.avatar || FALLBACK_COVER)}">
+      <img class="lr-cover" src="${esc(room.cover || room.owner?.avatar || FALLBACK_LIVE)}" alt="${esc(room.title || '直播间封面')}" loading="lazy" referrerpolicy="no-referrer" data-fallback="${esc(room.owner?.avatar || FALLBACK_LIVE)}">
       <div class="lr-info">
         <div class="lr-title-row">
           <h2>${esc(room.title || '抖音直播间')}</h2>
