@@ -147,19 +147,20 @@ const HOT_KEY = (platform) => `hot:${platform}:v1`;
 const HOT_LAST = (platform) => `hot:${platform}:last`;
 const HOT_TTL = 300;
 const HOT_LAST_TTL = 86_400;
-const HOT_FRESH_GAP = 60_000;
-const hotFresh = new Map();
+const HOT_FRESH_GAP = 60;
 
-/** fresh=1 是「手动刷新」，按 IP 限到 60 秒一次，避免被脚本打穿。 */
-function allowHotRefresh(request) {
+/**
+ * fresh=1 是「手动刷新」，按 IP 限到 60 秒一次。
+ * 标记写进 Cache API 而不是内存 Map：Worker 可能同时在多个 isolate 上跑，
+ * 内存版的限流换个 isolate 就失效了。
+ */
+async function allowHotRefresh(ctx, request) {
   const ip = request.headers.get('cf-connecting-ip') || 'local';
-  const now = Date.now();
-  const at = hotFresh.get(ip) || 0;
-  if (now - at < HOT_FRESH_GAP) return false;
-  if (hotFresh.size > 2000) {
-    for (const [key, time] of hotFresh) if (now - time >= HOT_FRESH_GAP) hotFresh.delete(key);
-  }
-  hotFresh.set(ip, now);
+  const key = cacheKeyFor(`hot:fresh:${ip}`);
+  if (await caches.default.match(key)) return false;
+  ctx.waitUntil(caches.default.put(key, new Response('1', {
+    headers: { 'content-type': 'text/plain', 'cache-control': `public, max-age=${HOT_FRESH_GAP}` },
+  })).catch(() => null));
   return true;
 }
 
@@ -400,7 +401,7 @@ async function handleApi(request, env, ctx) {
       return json({ error: '这个平台的热榜还在接入', code: 'PLATFORM_NOT_READY' }, 400);
     }
     const wantsFresh = url.searchParams.get('fresh') === '1';
-    if (wantsFresh && !allowHotRefresh(request)) {
+    if (wantsFresh && !(await allowHotRefresh(ctx, request))) {
       return json({ error: '刚刷新过，60 秒后再试', code: 'FRESH_RATE_LIMITED' }, 429, { 'retry-after': '60' });
     }
     const data = await loadHot(ctx, platform, wantsFresh);

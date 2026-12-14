@@ -7,6 +7,7 @@
 - 实测：`board_type=1/2/3` 返回同一条 49 条榜单，`4` 以上返回空；再穷举 `board_sub_type`、`sub_board`、`hot_board_type`、`category_id`、`tag_id`、`sentence_tag` 各 1–3，18 组参数结果完全一致（首条都是同一条），说明服务端忽略这些参数。
 - 条目里只有数字标签：`sentence_tag`（21 种，如 3001 / 16000）、`word_sub_board`（仅 14 条有 `[3]`），没有可读分类名，硬按数字分类会误分，不做。
 - `www.douyin.com/hot` 与分享页 `iesdouyin.com/share/billboard/?id=0..3` 都只出现「抖音热点榜」一个榜名。
+- 刷新限流从 isolate 内存 Map 改成 Cache API 标记：Worker 会同时在多个 isolate 上跑，内存版换个节点就失效（e2e 实测第二次刷新仍 200），现在按 IP 60 秒稳定返回 429。
 - 顺手摘掉热榜页里那个永远点不动的「快手热榜 · 待接入」灰按钮，改成静态标签「抖音 · 热搜榜」，页面文案仍保留快手未开放的说明；同时删掉因此闲置的 `.seg-btn` 样式。
 
 ## 1.5.0 — 2026-12-15
