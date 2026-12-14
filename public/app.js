@@ -55,6 +55,18 @@ const FALLBACK_COVER = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://w
 const FALLBACK_LIVE = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><defs><linearGradient id="lb" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff3f0"/><stop offset="1" stop-color="#f2f7fb"/></linearGradient></defs><rect width="120" height="120" fill="url(#lb)"/><rect x="28" y="42" width="48" height="36" rx="11" fill="#fe2c55" opacity=".16"/><path d="M76 51l14-7v32l-14-7Z" fill="#fe2c55" opacity=".26"/><circle cx="52" cy="60" r="8" fill="#fe2c55" opacity=".3"/><circle cx="88" cy="31" r="5" fill="#fe2c55" opacity=".55"/></svg>');
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---------- platforms ---------- */
+const PLATFORM_LABEL = { douyin: '抖音', kuaishou: '快手' };
+const KS_INPUT_RE = /kuaishou\.com|gifshow\.com|chenzhongtech\.com/i;
+const DY_INPUT_RE = /douyin\.com|iesdouyin\.com/i;
+const platName = (p) => PLATFORM_LABEL[p] || '抖音';
+function detectPlatform(text) {
+  const s = String(text || '');
+  if (KS_INPUT_RE.test(s)) return 'kuaishou';
+  if (DY_INPUT_RE.test(s)) return 'douyin';
+  return '';
+}
 const fmt = (n) => {
   const v = Number(n) || 0;
   if (v >= 100000000) return `${(v / 100000000).toFixed(v >= 1000000000 ? 0 : 1).replace(/\.0$/, '')}亿`;
@@ -68,10 +80,12 @@ const fmtDuration = (ms) => {
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 };
 const fmtTime = (ts) => {
-  const n = Number(ts) || 0;
+  let n = Number(ts) || 0;
   if (!n) return '';
+  // Douyin hands out seconds, Kuaishou milliseconds; normalise before diffing.
+  if (n > 1e12) n = Math.floor(n / 1000);
   const d = new Date(n * 1000);
-  const diff = Date.now() / 1000 - n;
+  const diff = Math.max(0, Date.now() / 1000 - n);
   if (diff >= 0 && diff < 60) return '刚刚';
   if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
   if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
@@ -743,6 +757,7 @@ function ratioForResolution(value) {
 // which a page cannot forge. This endpoint redirects to a CDN URL that does
 // not need it, and that URL is CORS-enabled for Blob downloads.
 function videoPlayUrl(a, q) {
+  if (a?.platform === 'kuaishou') return q?.url || a?.video?.default_url || '';
   const vid = q?.video_id || a?.video?.video_id || '';
   if (!vid) return q?.url || a?.video?.default_url || '';
   const ratio = ratioForResolution(q?.resolution || a?.video?.height || 1080);
@@ -774,16 +789,22 @@ function mediaHtml(a) {
 
 function qualityMenuHtml(a) {
   const qs = a.video?.qualities || [];
+  const isKs = a.platform === 'kuaishou';
   return `<div class="dropdown">
     <button class="btn primary" type="button" data-menu-toggle>
       ${ICON.download} 下载视频 ${ICON.chevron}
     </button>
     <div class="menu" data-menu>
-      <div class="menu-title">官方画质 · 直连抖音 CDN</div>
-      ${qs.map((q) => `<button class="menu-item" type="button" data-download-quality data-vid="${esc(q.video_id || a.video?.video_id || '')}" data-ratio="${esc(ratioForResolution(q.resolution))}" data-name="${esc(qualityFileName(awemeFileBase(a), q))}">
+      <div class="menu-title">官方画质 · 直连${platName(a.platform)} CDN</div>
+      ${qs.map((q) => (isKs
+        ? `<button class="menu-item" type="button" data-download-url="${esc(q.url)}" data-name="${esc(qualityFileName(awemeFileBase(a), q))}">
+        <span><span class="mi-label">${esc(q.label || '原画')}</span><br><span class="mi-meta">无平台水印${q.resolution ? ` · ${q.resolution}p` : ''}</span></span>
+        <span class="mi-icon">${ICON.download}</span>
+      </button>`
+        : `<button class="menu-item" type="button" data-download-quality data-vid="${esc(q.video_id || a.video?.video_id || '')}" data-ratio="${esc(ratioForResolution(q.resolution))}" data-name="${esc(qualityFileName(awemeFileBase(a), q))}">
         <span><span class="mi-label">${esc(q.label || '默认画质')}</span><br><span class="mi-meta">${q.watermark ? '带水印' : '无水印'}${q.bitrate ? ` · ${q.bitrate} kbps` : ''}</span></span>
         <span class="mi-icon">${ICON.download}</span>
-      </button>`).join('')}
+      </button>`)).join('')}
       <button class="menu-item" type="button" data-copy-url="${esc(videoPlayUrl(a, qs[0]) || a.video?.default_url || '')}">
         <span><span class="mi-label">复制默认直链</span><br><span class="mi-meta">可粘贴到下载工具</span></span>
         <span class="mi-icon">${ICON.copy}</span>
@@ -795,6 +816,7 @@ function qualityMenuHtml(a) {
 function renderAweme(a) {
   const author = a.author || {};
   const isImages = a.type === 'images';
+  const isKs = a.platform === 'kuaishou';
   const defaultUrl = a.video?.default_url || a.video?.qualities?.[0]?.url || '';
   const nImages = a.images?.length || 0;
   const actions = `${isImages
@@ -813,8 +835,8 @@ function renderAweme(a) {
         <div class="author-row">
           ${avatarTag(author.avatar, author.nickname, 's44')}
           <div class="author-name">
-            <h3>${esc(author.nickname || '抖音用户')}</h3>
-            <p>${author.unique_id ? `抖音号 ${esc(author.unique_id)}` : `@${esc((author.sec_uid || '').slice(0, 14))}`}</p>
+            <h3>${esc(author.nickname || `${platName(a.platform)}用户`)} <span class="plat-tag ${a.platform === 'kuaishou' ? 'ks' : 'dy'}">${platName(a.platform)}</span></h3>
+            <p>${author.unique_id ? `${platName(a.platform)}号 ${esc(author.unique_id)}` : (author.eid ? `ID ${esc(author.eid)}` : `@${esc((author.sec_uid || '').slice(0, 14))}`)}</p>
           </div>
         </div>
         ${a.desc ? `<p class="desc">${esc(a.desc)}</p>` : ''}
@@ -843,15 +865,17 @@ function renderAweme(a) {
     <section class="comments-card" id="comments-card">
       <div class="comments-head">
         <h3>评论 <span class="count" id="comment-count">${fmt(a.stats?.comment)}</span></h3>
-        <button class="text-btn" type="button" data-refresh-comments>${ICON.refresh} 刷新</button>
+        ${isKs ? '' : `<button class="text-btn" type="button" data-refresh-comments>${ICON.refresh} 刷新</button>`}
       </div>
-      <div id="comment-list"><div class="comment-empty">正在加载评论…</div></div>
+      <div id="comment-list">${isKs
+        ? '<div class="comment-empty">快手评论接口需要签名，这一版暂未接入，仅显示评论总数。</div>'
+        : '<div class="comment-empty">正在加载评论…</div>'}</div>
     </section>`;
   state.aweme = a;
-  loadComments(a.id, true);
+  if (!isKs) loadComments(a.id, true);
 }
 
-async function loadAweme(id, historyValue = '') {
+async function loadAweme(id, historyValue = '', platform = '') {
   // Opening a work from the account grid is a fresh parse too. Clear any
   // validation/error banner left over from the previous parse attempt.
   showError($('#parse-error'), '');
@@ -862,7 +886,9 @@ async function loadAweme(id, historyValue = '') {
   $('#result').innerHTML = skeletonHtml();
   beginLoading();
   try {
-    const a = await api(`/api/aweme?id=${encodeURIComponent(id)}`);
+    const a = platform === 'kuaishou'
+      ? await api(`/api/ks/photo?id=${encodeURIComponent(id)}`)
+      : await api(`/api/aweme?id=${encodeURIComponent(id)}`);
     renderAweme(a);
     saveViewCache('parse', { input: historyValue || state.lastParseText || '', aweme: a });
     if (historyValue) {
@@ -870,7 +896,7 @@ async function loadAweme(id, historyValue = '') {
         type: 'parse',
         value: historyValue,
         label: a.author?.nickname || `${a.type === 'images' ? '图文' : '视频'} · ${a.id}`,
-        sub: `${a.type === 'images' ? '图文' : '视频'} · ${historyShort(a.desc || a.id)}`,
+        sub: `${platName(a.platform)}${a.type === 'images' ? '图文' : '视频'} · ${historyShort(a.desc || a.id)}`,
       });
     }
     setTimeout(() => $('#result')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
@@ -899,18 +925,21 @@ async function doParse(text = null) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text: value }),
     });
+    const platform = parsed.platform || 'douyin';
     if (parsed.type === 'video') {
-      await loadAweme(parsed.id, historyValue);
+      await loadAweme(parsed.id, historyValue, platform);
     } else if (parsed.type === 'user') {
       switchView('user');
       $('#result').innerHTML = state.parseEmptyHtml || '';
-      $('#user-input').value = parsed.sec_uid;
-      await loadUser(parsed.sec_uid);
+      const userKey = platform === 'kuaishou' ? (parsed.url || parsed.id) : parsed.sec_uid;
+      $('#user-input').value = userKey;
+      await loadUser(userKey);
     } else if (parsed.type === 'live') {
       switchView('live');
       $('#result').innerHTML = state.parseEmptyHtml || '';
-      $('#live-input').value = parsed.web_rid;
-      await loadLive(parsed.web_rid);
+      const liveKey = platform === 'kuaishou' ? (parsed.url || parsed.id) : parsed.web_rid;
+      $('#live-input').value = liveKey;
+      await loadLive(liveKey);
     } else {
       throw new Error('暂不支持这种链接');
     }
@@ -1107,16 +1136,17 @@ function userSkeleton() {
 }
 
 function renderProfile(u) {
+  const isKs = u.platform === 'kuaishou';
   const live = u.live_status === 1 && (u.web_rid || u.room_id);
   $('#user-result').innerHTML = `
     <div class="profile-card">
       ${avatarTag(u.avatar, u.nickname, 's72')}
       <div class="p-info">
         <div class="p-name-row">
-          <h2>${esc(u.nickname || '抖音用户')}</h2>
+          <h2>${esc(u.nickname || `${platName(u.platform)}用户`)} <span class="plat-tag ${isKs ? 'ks' : 'dy'}">${platName(u.platform)}</span></h2>
           ${live ? `<span class="author-live"><span class="dot"></span>直播中</span>` : ''}
         </div>
-        <div class="p-unique">${u.unique_id ? `抖音号 ${esc(u.unique_id)}` : `sec_uid ${esc((u.sec_uid || '').slice(0, 18))}`}${u.short_id && u.short_id !== '0' ? ` · 短 ID ${esc(u.short_id)}` : ''}</div>
+        <div class="p-unique">${u.unique_id ? `${platName(u.platform)}号 ${esc(u.unique_id)}` : (u.eid ? `ID ${esc(u.eid)}` : `sec_uid ${esc((u.sec_uid || '').slice(0, 18))}`)}${isKs && u.eid ? ` · ID ${esc(u.eid)}` : ''}${u.short_id && u.short_id !== '0' ? ` · 短 ID ${esc(u.short_id)}` : ''}</div>
         ${(() => {
           const sign = String(u.signature || '').trim();
           if (!sign) return '';
@@ -1124,12 +1154,16 @@ function renderProfile(u) {
           return `<p class="p-sign${longSign ? ' clamp' : ''}">${esc(sign)}</p>${longSign ? `<button class="p-sign-toggle" type="button" data-toggle-sign aria-expanded="false">展开签名</button>` : ''}`;
         })()}
         <div class="p-stats">
-          <div class="p-stat"><b>${fmt(u.aweme_count)}</b><span>作品</span></div>
-          <div class="p-stat"><b>${fmt(u.follower_count)}</b><span>粉丝</span></div>
-          <div class="p-stat"><b>${fmt(u.total_favorited)}</b><span>获赞</span></div>
+          ${(isKs && !u.aweme_count)
+            ? '<div class="p-stat"><b>—</b><span>作品数未公开</span></div>'
+            : `<div class="p-stat"><b>${fmt(u.aweme_count)}</b><span>作品</span></div>`}
+          ${(!isKs || u.follower_count) ? `<div class="p-stat"><b>${fmt(u.follower_count)}</b><span>粉丝</span></div>` : ''}
+          ${!isKs
+            ? `<div class="p-stat"><b>${fmt(u.total_favorited)}</b><span>获赞</span></div>`
+            : (u.following_count ? `<div class="p-stat"><b>${fmt(u.following_count)}</b><span>关注</span></div>` : '')}
         </div>
       </div>
-      ${live && u.web_rid ? `<button class="btn primary p-live-btn" type="button" data-go-live="${esc(u.web_rid)}">${ICON.play} 进入直播间</button>` : ''}
+      ${live && u.web_rid && !isKs ? `<button class="btn primary p-live-btn" type="button" data-go-live="${esc(u.web_rid)}">${ICON.play} 进入直播间</button>` : ''}
     </div>
     <div class="posts-toolbar">
       <div class="seg" role="tablist" aria-label="作品筛选">
@@ -1224,7 +1258,26 @@ async function loadUser(q) {
   const btn = $('#user-btn');
   setButtonLoading(btn, true, '查询中…');
   beginLoading();
+  const platform = detectPlatform(q);
   try {
+    if (platform === 'kuaishou') {
+      const data = await api(`/api/ks/user?q=${encodeURIComponent(q)}`);
+      state.user = data.user;
+      state.posts = data.posts || [];
+      state.postsCursor = 0;
+      state.postsHasMore = false;
+      const userValue = String(q || '').trim();
+      historyAdd({
+        type: 'user',
+        value: userValue,
+        label: data.user.nickname || userValue,
+        sub: data.user.unique_id ? `快手号 ${data.user.unique_id}` : '快手账号',
+      });
+      renderProfile(data.user);
+      renderPosts();
+      saveViewCache('user', { query: userValue, user: data.user, posts: state.posts, cursor: 0, hasMore: false });
+      return;
+    }
     const data = await api(`/api/user?q=${encodeURIComponent(q)}`);
     state.user = data.user;
     const userValue = String(q || '').trim();
@@ -1294,7 +1347,7 @@ async function buildBatchLinks() {
   const ids = [...state.selected];
   if (!ids.length) return;
   if (ids.length > 50) { toast('一次最多 50 个作品', 'err'); return; }
-  openModal(`<h2 class="modal-title">正在获取 ${ids.length} 个作品的直链…</h2><p class="modal-sub">并发请求抖音接口，请稍候。</p><div class="sk sk-line w80"></div><div class="sk sk-line w60"></div><div class="sk sk-line w40"></div>`);
+  openModal(`<h2 class="modal-title">正在获取 ${ids.length} 个作品的直链…</h2><p class="modal-sub">并发请求${platName(state.user?.platform)}接口，请稍候。</p><div class="sk sk-line w80"></div><div class="sk sk-line w60"></div><div class="sk sk-line w40"></div>`);
   const results = [];
   let cursor = 0;
   const worker = async () => {
@@ -1302,7 +1355,9 @@ async function buildBatchLinks() {
       const idx = cursor++;
       const id = ids[idx];
       try {
-        const a = await api(`/api/aweme?id=${encodeURIComponent(id)}`);
+        const a = state.user?.platform === 'kuaishou'
+          ? await api(`/api/ks/photo?id=${encodeURIComponent(id)}`)
+          : await api(`/api/aweme?id=${encodeURIComponent(id)}`);
         const urls = a.type === 'images'
           ? (a.images || []).map((x) => x.url).filter(Boolean)
           : [bestVideoUrl(a)].filter(Boolean);
@@ -1367,6 +1422,7 @@ function streamChips(room) {
 function renderLive(room) {
   state.live = room;
   const live = room.is_live;
+  const danmakuOff = room.danmaku === false;
   const first = room.streams[0]?.quality || '';
   state.liveQuality = room.streams.some((s) => s.quality === room.default_resolution)
     ? room.default_resolution : first;
@@ -1376,7 +1432,7 @@ function renderLive(room) {
       <img class="lr-cover" src="${esc(room.cover || room.owner?.avatar || FALLBACK_LIVE)}" alt="${esc(room.title || '直播间封面')}" loading="lazy" referrerpolicy="no-referrer" data-fallback="${esc(room.owner?.avatar || FALLBACK_LIVE)}">
       <div class="lr-info">
         <div class="lr-title-row">
-          <h2>${esc(room.title || '抖音直播间')}</h2>
+          <h2>${esc(room.title || `${platName(room.platform)}直播间`)}</h2>
           <span class="live-badge ${live ? '' : 'ended'}"><span class="dot"></span>${live ? '直播中' : '已结束'}</span>
         </div>
         <p class="lr-sub">${esc(room.owner?.nickname || '主播')} · 房间 ${esc(room.web_rid)}</p>
@@ -1410,15 +1466,17 @@ function renderLive(room) {
       <div class="danmaku-card">
         <div class="danmaku-head">
           <h3>实时弹幕</h3>
-          <span class="dm-status" id="dm-status"><span class="dot warn"></span><span>连接中</span></span>
+          <span class="dm-status" id="dm-status"><span class="dot ${danmakuOff ? 'warn' : ''}"></span><span>${danmakuOff ? '暂不支持' : '连接中'}</span></span>
         </div>
-        <div class="dm-tabs">
+        <div class="dm-tabs" ${danmakuOff ? 'hidden' : ''}>
           <button class="dm-tab active" type="button" data-dm-filter="all">全部</button>
           <button class="dm-tab" type="button" data-dm-filter="chat">聊天</button>
           <button class="dm-tab" type="button" data-dm-filter="gift">礼物</button>
           <button class="dm-tab" type="button" data-dm-filter="enter">进场</button>
         </div>
-        <div class="dm-list" id="dm-list"><div class="dm-empty">${live ? '正在连接弹幕…' : '直播已结束'}</div></div>
+        <div class="dm-list" id="dm-list"><div class="dm-empty">${danmakuOff
+          ? '快手弹幕走 protobuf WebSocket，这一版还没接入；直播画面可以直接看。'
+          : (live ? '正在连接弹幕…' : '直播已结束')}</div></div>
         <div class="dm-foot"><span class="dot"></span>游客模式 · 仅观看，不发送弹幕</div>
       </div>
     </div>`;
@@ -1449,17 +1507,39 @@ async function loadLive(q) {
   setButtonLoading(btn, true, '连接中…');
   beginLoading();
   let rid = '';
+  let key = input;
+  let platform = detectPlatform(input);
   try {
-    // Accept a bare URL as well as the whole share text from the Douyin app
+    // Accept a bare URL as well as the whole share text from the app
     // ("...正在直播... https://v.douyin.com/xxxx/ ..."). Let the server extract it.
     if (/https?:\/\//i.test(input)) {
       const parsed = await api('/api/parse', {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: input }),
       });
-      if (parsed.type !== 'live') throw new Error('这不是直播间链接');
-      input = parsed.web_rid;
+      platform = parsed.platform || 'douyin';
+      if (platform === 'kuaishou') {
+        if (parsed.type !== 'live') throw new Error('这不是快手直播间链接');
+        key = parsed.url || parsed.id;
+      } else {
+        if (parsed.type !== 'live') throw new Error('这不是直播间链接');
+        key = parsed.web_rid;
+      }
     }
-    rid = input.replace(/\D/g, '');
+    if (platform === 'kuaishou') {
+      // Kuaishou keeps the App share query in the URL; a bare id is not enough.
+      state.lastLiveRid = key;
+      $('#live-input').value = key;
+      historyAdd({ type: 'live', value: key, label: '快手直播间', sub: '解析中…' });
+      const ksRoom = await api(`/api/ks/live?id=${encodeURIComponent(key)}`);
+      renderLive(ksRoom);
+      historyUpdate('live', key, {
+        label: ksRoom.title || '快手直播间',
+        sub: ksRoom.is_live ? '直播中' : '直播已结束',
+      });
+      saveViewCache('live', { rid: key, room: ksRoom });
+      return;
+    }
+    rid = String(key).replace(/\D/g, '');
     if (!/^\d{5,}$/.test(rid)) throw new Error('直播间 ID 不正确');
     state.lastLiveRid = rid;
     $('#live-input').value = rid;
@@ -1674,6 +1754,7 @@ function startDanmaku(room) {
   stopDanmaku();
   state.livePaused = false;
   state.liveErrors = 0;
+  if (room.danmaku === false) { setDmStatus('暂不支持', 'warn'); return; }
   if (!room.is_live) { setDmStatus('已结束', 'warn'); return; }
   setDmStatus('连接中', 'warn');
   scheduleLive(500);
@@ -1808,11 +1889,15 @@ document.addEventListener('click', async (e) => {
   }
   if (ds.openPost) {
     const id = ds.openPost;
+    const post = (state.posts || []).find((p) => p.id === id);
+    const platform = post?.platform || state.user?.platform || 'douyin';
     switchView('parse');
-    const url = `https://www.douyin.com/video/${id}`;
+    const url = platform === 'kuaishou'
+      ? `https://www.kuaishou.com/short-video/${id}`
+      : `https://www.douyin.com/video/${id}`;
     $('#parse-input').value = url;
     state.lastParseText = url;
-    loadAweme(id, url);
+    loadAweme(id, url, platform);
     return;
   }
   if (has('menuToggle')) {
@@ -1907,6 +1992,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (has('refreshPosts')) {
+    if (state.user?.platform === 'kuaishou') { loadUser(state.userQuery); return; }
     const sec = state.user?.sec_uid;
     if (sec) loadPosts(sec, true, { fresh: true });
     return;

@@ -1,0 +1,11 @@
+name = "dytool-preview"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+routes = [
+  { pattern = "preview.dytool.cc.cd", custom_domain = true }
+]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"

@@ -4,6 +4,9 @@ import {
   resolveVideoCdn, seedHealth,
 } from './lib/douyin.js';
 import { decodeLiveResponse } from './lib/proto.js';
+import {
+  resolveKuaishou, getKuaishouPhoto, getKuaishouUser, getKuaishouLive,
+} from './lib/kuaishou.js';
 import { SEEDS } from './seeds.js';
 
 const CACHE_HOST = 'https://cache.douyin-tool.local';
@@ -93,7 +96,10 @@ function allowRequest(request) {
 const READ_ROUTES = new Set([
   '/api/health', '/api/aweme', '/api/comments', '/api/replies',
   '/api/user', '/api/user/posts', '/api/live', '/api/live/messages', '/api/video-url',
+  '/api/ks/photo', '/api/ks/user', '/api/ks/live',
 ]);
+
+const KUAISHOU_HINT = /kuaishou\.com|gifshow\.com|chenzhongtech\.com/i;
 
 const intParam = (url, name, fallback = 0) => {
   const raw = url.searchParams.get(name);
@@ -127,7 +133,11 @@ async function handleApi(request, env, ctx) {
       return json({ error: '请求格式错误' }, 400);
     }
     if (typeof body?.text !== 'string') return json({ error: '请求格式错误', code: 'BAD_INPUT' }, 400);
-    const parsed = await resolveShare(body.text);
+    // Kuaishou links are handled by the SSR reader; anything else goes to the
+    // Douyin resolver, which rejects foreign hosts on its own.
+    const parsed = KUAISHOU_HINT.test(body.text)
+      ? await resolveKuaishou(body.text)
+      : await resolveShare(body.text);
     return json(parsed);
   }
 
@@ -213,6 +223,31 @@ async function handleApi(request, env, ctx) {
     const buf = await fetchLiveMessages({ room_id: roomId, web_rid: rid }, cursor, ext);
     const decoded = decodeLiveResponse(buf);
     return json({ ...decoded, ts: Date.now() });
+  }
+
+  if (path === '/api/ks/photo') {
+    const id = (url.searchParams.get('id') || '').trim();
+    if (!/^[A-Za-z0-9_.-]{6,}$/.test(id)) return json({ error: '快手作品 ID 不正确' }, 400);
+    const fresh = url.searchParams.get('fresh') === '1';
+    const data = fresh
+      ? await getKuaishouPhoto(id)
+      : await cached(ctx, `ks:photo:${id}`, 600, () => getKuaishouPhoto(id));
+    return json(data);
+  }
+
+  if (path === '/api/ks/user') {
+    const q = (url.searchParams.get('q') || '').trim();
+    if (!q) return json({ error: '请输入快手号或主页链接' }, 400);
+    if (q.length > 2000) return json({ error: '输入内容过长', code: 'BAD_INPUT' }, 400);
+    const data = await cached(ctx, `ks:user:${q}`, 300, () => getKuaishouUser(q));
+    return json(data);
+  }
+
+  if (path === '/api/ks/live') {
+    const id = (url.searchParams.get('id') || '').trim().slice(0, 2000);
+    if (!id) return json({ error: '快手直播间 ID 不正确' }, 400);
+    const data = await cached(ctx, `ks:live:${id}`, 15, () => getKuaishouLive(id));
+    return json(data);
   }
 
   return json({ error: 'Not Found' }, 404);

@@ -930,3 +930,10 @@ body.modal-open { overflow: hidden; }
 .icon-btn.is-icon-loading .btn-spinner, .img-mini-btn.is-icon-loading .btn-spinner {
   width: 14px; height: 14px;
 }
+
+/* ---------- platform tag ---------- */
+.plat-tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:6px;font-size:10px;font-weight:600;line-height:1;vertical-align:middle;transform:translateY(-1px);letter-spacing:.02em}
+.plat-tag.dy{background:rgba(254,44,85,.12);color:#e11d48}
+.plat-tag.ks{background:rgba(255,120,0,.16);color:#d35400}
+[data-theme="dark"] .plat-tag.dy{background:rgba(254,44,85,.18);color:#ff7d97}
+[data-theme="dark"] .plat-tag.ks{background:rgba(255,140,0,.2);color:#ffb066}
