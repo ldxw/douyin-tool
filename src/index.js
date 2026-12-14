@@ -212,6 +212,9 @@ async function handleApi(request, env, ctx) {
       // comment section feels instant instead of starting a cold fetch.
       if (parsed.platform === 'kuaishou' && parsed.type === 'video' && data) {
         ctx.waitUntil(cached(ctx, `ks:cmt:v3:${parsed.id}:`, 300, () => getKuaishouComments(parsed.id, '')));
+      } else if (parsed.platform !== 'kuaishou' && parsed.type === 'video' && parsed.id && data) {
+        // Same courtesy for Douyin: the first comment page is the next click.
+        ctx.waitUntil(cached(ctx, `comments:${parsed.id}:0:20`, 300, () => getComments(parsed.id, 0, 20)).catch(() => null));
       }
       return json({ ...parsed, data });
     }
@@ -245,10 +248,10 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/replies') {
     const id = (url.searchParams.get('id') || '').trim();
     const cid = (url.searchParams.get('comment_id') || '').trim();
-    if (!/^\d{8,}$/.test(id) || !cid) return json({ error: '参数不正确' }, 400);
+    if (!/^\d{8,}$/.test(id) || !cid || cid.length > 64) return json({ error: '参数不正确' }, 400);
     const cursor = intParam(url, 'cursor', 0);
     const count = Math.min(30, Math.max(1, intParam(url, 'count', 10)));
-    const data = await cached(ctx, `replies:${id}:${cid}:${cursor}:${count}`, 300, () => getReplies(id, cid, cursor, count));
+    const data = await cached(ctx, keyOf(`replies:${id}:${cid}:${cursor}:${count}`), 300, () => getReplies(id, cid, cursor, count));
     return json(data);
   }
 
@@ -297,7 +300,7 @@ async function handleApi(request, env, ctx) {
 
   if (path === '/api/ks/photo') {
     const id = (url.searchParams.get('id') || '').trim();
-    if (!/^[A-Za-z0-9_.-]{6,}$/.test(id)) return json({ error: '快手作品 ID 不正确' }, 400);
+    if (!/^[A-Za-z0-9_.-]{6,64}$/.test(id)) return json({ error: '快手作品 ID 不正确' }, 400);
     const data = await readThrough(ctx, `ks:photo:${id}`, 600, () => getKuaishouPhoto(id), url.searchParams.get('fresh') === '1');
     return json(data);
   }
@@ -317,7 +320,7 @@ async function handleApi(request, env, ctx) {
 
   if (path === '/api/ks/comments') {
     const id = (url.searchParams.get('id') || '').trim();
-    if (!/^[A-Za-z0-9_.-]{6,}$/.test(id)) return json({ error: '快手作品 ID 不正确' }, 400);
+    if (!/^[A-Za-z0-9_.-]{6,64}$/.test(id)) return json({ error: '快手作品 ID 不正确' }, 400);
     const pcursor = (url.searchParams.get('cursor') || '').slice(0, 64);
     const data = await cached(ctx, `ks:cmt:v3:${id}:${pcursor}`, 300, () => getKuaishouComments(id, pcursor));
     return json(data);
@@ -326,9 +329,9 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/ks/replies') {
     const id = (url.searchParams.get('id') || '').trim();
     const cid = (url.searchParams.get('comment_id') || '').trim();
-    if (!/^[A-Za-z0-9_.-]{6,}$/.test(id) || !cid) return json({ error: '评论参数不正确' }, 400);
+    if (!/^[A-Za-z0-9_.-]{6,64}$/.test(id) || !cid || cid.length > 64) return json({ error: '评论参数不正确' }, 400);
     const pcursor = (url.searchParams.get('cursor') || '').slice(0, 64);
-    const data = await cached(ctx, `ks:rep:v3:${id}:${cid}:${pcursor}`, 300, () => getKuaishouReplies(id, cid, pcursor));
+    const data = await cached(ctx, keyOf(`ks:rep:v3:${id}:${cid}:${pcursor}`), 300, () => getKuaishouReplies(id, cid, pcursor));
     return json(data);
   }
 

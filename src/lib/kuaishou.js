@@ -205,12 +205,8 @@ async function pageTarget(input, kind) {
   return `${PAGE_HOST}${parsed.pathname}${parsed.search}`;
 }
 
-/** Slice `window.INIT_STATE = {...}` by brace matching; regex would choke on nested scripts. */
-function readInitState(html) {
-  const marker = html.indexOf('window.INIT_STATE');
-  if (marker < 0) return null;
-  const start = html.indexOf('{', marker);
-  if (start < 0) return null;
+/** Slice one JSON object out of `html` starting at `start` (a `{`), by brace matching. */
+function sliceObject(html, start) {
   let depth = 0;
   let inString = false;
   let quote = '';
@@ -233,6 +229,24 @@ function readInitState(html) {
     }
   }
   return null;
+}
+
+/**
+ * `window.INIT_STATE` can appear more than once (the shell ships an empty `{}`
+ * before the real payload), so keep scanning until one parses to data.
+ */
+function readInitState(html) {
+  const marker = 'window.INIT_STATE';
+  let from = 0;
+  for (;;) {
+    const at = html.indexOf(marker, from);
+    if (at < 0) return null;
+    from = at + marker.length;
+    const brace = html.indexOf('{', at);
+    if (brace < 0) return null;
+    const parsed = sliceObject(html, brace);
+    if (parsed && typeof parsed === 'object' && Object.keys(parsed).length) return parsed;
+  }
 }
 
 /** Top-level keys are obfuscated (every char +1) while values stay plain JSON. */

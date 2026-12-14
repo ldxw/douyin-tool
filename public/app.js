@@ -270,13 +270,18 @@ function dlTogglePause() {
   dlSyncControls();
 }
 
-function dlCancel() {
+/** Stop the running job without touching the batch flag (used when a new one starts). */
+function dlAbortSilently() {
   const job = dlJob;
-  dlBatchCanceled = true;
   if (!job) return;
   job.canceled = true;
   if (job.resume) { const wake = job.resume; job.resume = null; wake(); }
   job.controller.abort();
+}
+
+function dlCancel() {
+  dlBatchCanceled = true;
+  dlAbortSilently();
 }
 
 function downloadProgressShow(name, stage = '连接平台 CDN…') {
@@ -330,6 +335,9 @@ async function downloadMedia(url, filename, btn = null, { quiet = false, resolve
   // A 300 KB image finishes before a pause could ever matter; only long media
   // streams get the control.
   const canPause = pauseable === null ? !/\.(jpe?g|png|webp|gif|avif)$/i.test(target) : pauseable;
+  // Two parallel downloads would fight over one progress card (and over the
+  // user's bandwidth); starting a new one drops the old job.
+  if (dlJob) dlAbortSilently();
   const controller = new AbortController();
   let idleTimer = null;
   const job = {
@@ -1335,7 +1343,7 @@ function postCardHtml(p) {
     <img src="${esc(p.cover?.url || p.images?.[0]?.url || '')}" alt="${esc(p.desc || '作品封面')}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
     <div class="pc-shade"></div>
     <button class="pc-check ${on ? 'on' : ''}" type="button" data-select-post="${esc(p.id)}" aria-label="选择作品" aria-pressed="${on}">${ICON.check}</button>
-    <span class="pc-badge">${isImages ? `${ICON.image} ${n} 图` : '视频'}</span>
+    <span class="pc-badge">${isImages ? `${ICON.image} ${n ? `${n} 图` : '图文'}` : '视频'}</span>
     <div class="pc-info">
       <div class="pc-desc">${esc(p.desc || '无描述')}</div>
       <div class="pc-stats"><span>${ICON.heart} ${fmt(p.stats?.digg)}</span><span>${ICON.comment} ${fmt(p.stats?.comment)}</span>${Number(p.stats?.play) > 0 ? `<span>${ICON.eye} ${fmt(p.stats.play)}</span>` : ''}</div>
@@ -1686,6 +1694,9 @@ async function loadLive(q, preloadedRoom = null) {
       if (ksRoom.web_rid) {
         state.ksLiveUrls = state.ksLiveUrls || {};
         state.ksLiveUrls[ksRoom.web_rid] = key;
+        // Keep the map tiny: a session only ever revisits the last few rooms.
+        const keys = Object.keys(state.ksLiveUrls);
+        if (keys.length > 20) keys.slice(0, keys.length - 20).forEach((old) => { delete state.ksLiveUrls[old]; });
         // Show the room id in the box; the signed URL stays in state.
         $('#live-input').value = ksRoom.web_rid;
       }
