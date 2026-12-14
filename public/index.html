@@ -259,27 +259,6 @@
     <div id="live-result" class="live-area" aria-live="polite"></div>
   </section>
 
-  <section class="about-site" aria-labelledby="about-title">
-    <div class="about-head">
-      <p class="about-eyebrow">小黄鸭工具站 · dytool.cc.cd</p>
-      <h2 id="about-title">抖音 / 快手内容解析，一个页面就够了</h2>
-      <p>粘贴抖音或快手的分享口令、作品链接、账号主页、直播间地址，就能查看作品信息、多画质视频、图文原图、封面、音频、评论和直播弹幕。全部使用游客模式，不需要登录任何平台账号。</p>
-    </div>
-    <div class="about-grid">
-      <article><h3>作品与图文</h3><p>解析视频、图文、封面、音频与多档官方画质，文件名默认使用作品标题，方便归档。</p></article>
-      <article><h3>账号与直播</h3><p>查看公开账号的作品列表与直播状态，进入直播间可在线播放；抖音附带实时弹幕。</p></article>
-      <article><h3>评论与回复</h3><p>读取一级评论、二级回复、表情与评论图片，支持按作品查看完整讨论。</p></article>
-    </div>
-    <details class="faq"><summary>小黄鸭工具站需要登录或付费吗？</summary><p>不需要。站点使用游客 Cookie 访问抖音公开数据，不要求抖音账号登录，也不收取费用。</p></details>
-    <details class="faq"><summary>支持哪些链接？</summary><p>抖音支持分享口令、作品链接、图文链接、账号主页或抖音号、直播间链接与直播口令；快手支持作品分享链接（含 v.kuaishou.com 短链与 www.kuaishou.com/f/ 短链）、App 分享的主页链接和直播分享链接。</p></details>
-    <details class="faq"><summary>为什么下载视频前会先显示缓存进度？</summary><p>浏览器需要先从平台 CDN 取回完整文件再保存到本地，因此大视频会先显示缓存进度；缓存完成后才会触发保存。</p></details>
-    <details class="faq"><summary>解析失败怎么办？</summary><p>先确认作品是公开的、链接没有过期；直播间下播后无法播放。仍失败可稍后重试，或换一条分享链接。</p></details>
-  </section>
-
-  <footer class="footer">
-    <p><strong>小黄鸭工具站</strong> · <a href="https://dytool.cc.cd/">dytool.cc.cd</a> · 下载 / 预览直连平台 CDN · 游客 Cookie，无需登录</p>
-    <p class="muted">仅用于个人学习与内容备份，请尊重创作者版权。最近记录与 30 分钟解析缓存仅保存在你当前浏览器。 <a href="https://github.com/xhynice/douyin-tool-cloudflare" target="_blank" rel="noopener noreferrer">开源地址</a></p>
-  </footer>
   <!-- ============ 热榜 ============ -->
   <section id="view-hot" class="view" role="tabpanel" aria-labelledby="tab-hot">
     <div class="section-head">
@@ -305,11 +284,32 @@
     <p class="hot-stale" id="hot-stale" hidden>上游限流，这是最近一次成功的榜单</p>
 
     <div class="card hot-card">
-      <ol class="hot-list" id="hot-list" role="list" aria-live="polite"></ol>
+      <ol class="hot-list" id="hot-list" role="list" aria-busy="false"></ol>
       <div class="hot-foot">数据来自抖音公开接口，仅展示话题与热度值，不含任何用户信息。</div>
     </div>
   </section>
 
+  <section class="about-site" aria-labelledby="about-title">
+    <div class="about-head">
+      <p class="about-eyebrow">小黄鸭工具站 · dytool.cc.cd</p>
+      <h2 id="about-title">抖音 / 快手内容解析，一个页面就够了</h2>
+      <p>粘贴抖音或快手的分享口令、作品链接、账号主页、直播间地址，就能查看作品信息、多画质视频、图文原图、封面、音频、评论和直播弹幕。全部使用游客模式，不需要登录任何平台账号。</p>
+    </div>
+    <div class="about-grid">
+      <article><h3>作品与图文</h3><p>解析视频、图文、封面、音频与多档官方画质，文件名默认使用作品标题，方便归档。</p></article>
+      <article><h3>账号与直播</h3><p>查看公开账号的作品列表与直播状态，进入直播间可在线播放；抖音附带实时弹幕。</p></article>
+      <article><h3>评论与回复</h3><p>读取一级评论、二级回复、表情与评论图片，支持按作品查看完整讨论。</p></article>
+    </div>
+    <details class="faq"><summary>小黄鸭工具站需要登录或付费吗？</summary><p>不需要。站点使用游客 Cookie 访问抖音公开数据，不要求抖音账号登录，也不收取费用。</p></details>
+    <details class="faq"><summary>支持哪些链接？</summary><p>抖音支持分享口令、作品链接、图文链接、账号主页或抖音号、直播间链接与直播口令；快手支持作品分享链接（含 v.kuaishou.com 短链与 www.kuaishou.com/f/ 短链）、App 分享的主页链接和直播分享链接。</p></details>
+    <details class="faq"><summary>为什么下载视频前会先显示缓存进度？</summary><p>浏览器需要先从平台 CDN 取回完整文件再保存到本地，因此大视频会先显示缓存进度；缓存完成后才会触发保存。</p></details>
+    <details class="faq"><summary>解析失败怎么办？</summary><p>先确认作品是公开的、链接没有过期；直播间下播后无法播放。仍失败可稍后重试，或换一条分享链接。</p></details>
+  </section>
+
+  <footer class="footer">
+    <p><strong>小黄鸭工具站</strong> · <a href="https://dytool.cc.cd/">dytool.cc.cd</a> · 下载 / 预览直连平台 CDN · 游客 Cookie，无需登录</p>
+    <p class="muted">仅用于个人学习与内容备份，请尊重创作者版权。最近记录与 30 分钟解析缓存仅保存在你当前浏览器。 <a href="https://github.com/xhynice/douyin-tool-cloudflare" target="_blank" rel="noopener noreferrer">开源地址</a></p>
+  </footer>
 </main>
 
 <div id="download-progress" class="download-progress" hidden role="status" aria-live="polite">

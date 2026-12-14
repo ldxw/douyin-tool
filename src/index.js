@@ -163,17 +163,23 @@ function allowHotRefresh(request) {
   return true;
 }
 
+/** 抓一次并顺手留一份一天有效的 LKG 快照，供上游抖动时降级。 */
+async function produceHot(ctx, platform) {
+  const payload = await getHotSearch();
+  ctx.waitUntil(cached(ctx, HOT_LAST(platform), HOT_LAST_TTL, async () => payload).catch(() => null));
+  return payload;
+}
+
 /** 取热榜：命中缓存直接返回；上游失败就回退到最近一次成功的快照。 */
 async function loadHot(ctx, platform, fresh) {
   try {
-    const data = fresh
-      ? await getHotSearch()
-      : await cached(ctx, HOT_KEY(platform), HOT_TTL, async () => {
-        const payload = await getHotSearch();
-        ctx.waitUntil(cached(ctx, HOT_LAST(platform), HOT_LAST_TTL, async () => payload).catch(() => null));
-        return payload;
-      });
-    return { ...data, stale: false };
+    if (!fresh) {
+      return { ...(await cached(ctx, HOT_KEY(platform), HOT_TTL, () => produceHot(ctx, platform))), stale: false };
+    }
+    // 手动刷新：拿最新的同时把缓存一起刷新，别让下一次请求又读到旧榜。
+    const payload = await produceHot(ctx, platform);
+    ctx.waitUntil(cached(ctx, HOT_KEY(platform), HOT_TTL, async () => payload).catch(() => null));
+    return { ...payload, stale: false };
   } catch (err) {
     const last = await cachePeek(HOT_LAST(platform));
     if (last) return { ...last, stale: true };
@@ -410,7 +416,8 @@ async function handleApi(request, env, ctx) {
 export default {
   /** 5 分钟一次预热热榜，用户请求永远命中缓存。 */
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(loadHot(ctx, 'douyin', true).catch(() => null));
+    // 走非 fresh 路径：命中即续命，过期则拉新并回填缓存。
+    ctx.waitUntil(loadHot(ctx, 'douyin', false).catch(() => null));
   },
 
   async fetch(request, env, ctx) {

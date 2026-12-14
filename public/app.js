@@ -870,6 +870,7 @@ function renderHot() {
 async function loadHot({ fresh = false } = {}) {
   if (state.hotLoading) return;
   state.hotLoading = true;
+  $('#hot-list')?.setAttribute('aria-busy', 'true');
   const btn = $('#hot-refresh');
   btn?.classList.add('spinning');
   btn?.setAttribute('disabled', '');
@@ -887,6 +888,7 @@ async function loadHot({ fresh = false } = {}) {
     state.hotLoading = false;
     btn?.classList.remove('spinning');
     btn?.removeAttribute('disabled');
+    $('#hot-list')?.setAttribute('aria-busy', 'false');
     renderHot();
   }
 }
