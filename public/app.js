@@ -1945,13 +1945,16 @@ async function loadLive(q, preloadedRoom = null) {
   }
 }
 
+// 这个文件是 immutable 缓存一年，所以它有自己的版本常量：只有替换 hls.min.js
+// 时才需要 +1，不用跟着站点版本漂（否则每次发版都让播直播的人重下 1 MB）。
+const HLS_ASSET_VERSION = '1';
 let hlsPromise = null;
 function loadHls() {
   if (window.Hls) return Promise.resolve(window.Hls);
   if (hlsPromise) return hlsPromise;
   hlsPromise = new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = '/assets/hls.min.js';
+    s.src = `/assets/hls.min.js?v=${HLS_ASSET_VERSION}`;
     s.async = true;
     const fail = () => { hlsPromise = null; reject(new Error('播放器加载失败')); };
     s.onload = () => {
@@ -2237,8 +2240,13 @@ function bindInputs() {
       $('#parse-input').focus();
     }
   });
+  // 三个输入框统一成「Enter 就解析」：这是个粘贴框，几乎没人在这里手打多行；
+  // 真要换行用 Shift+Enter，Ctrl/⌘+Enter 也保留。
   $('#parse-input')?.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); doParse(); }
+    if (e.key !== 'Enter' || e.isComposing) return;
+    if (e.shiftKey) return;
+    e.preventDefault();
+    doParse();
   });
   $('#dp-pause')?.addEventListener('click', dlTogglePause);
   $('#dp-cancel')?.addEventListener('click', dlCancel);
