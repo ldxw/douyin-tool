@@ -6,6 +6,7 @@ import {
 import { decodeLiveResponse } from './lib/proto.js';
 import {
   resolveKuaishou, getKuaishouPhoto, getKuaishouUser, getKuaishouLive,
+  getKuaishouComments, getKuaishouReplies,
 } from './lib/kuaishou.js';
 import { SEEDS } from './seeds.js';
 
@@ -72,6 +73,19 @@ async function cached(ctx, key, ttl, producer) {
   return data;
 }
 
+const cacheKeyFor = (key) => new Request(`${CACHE_HOST}/${encodeURIComponent(key)}`, { method: 'GET' });
+
+/** Read a cached JSON payload without producing one. */
+async function cachePeek(key) {
+  const hit = await caches.default.match(cacheKeyFor(key));
+  return hit ? hit.json() : null;
+}
+
+/** Warm the edge cache in the background (prefetch / warm-up paths). */
+function cacheWarm(ctx, key, ttl, producer) {
+  ctx.waitUntil(cached(ctx, key, ttl, producer).catch(() => null));
+}
+
 // Cheap in-isolate abuse guard. Cloudflare may run several isolates, so this
 // is not a hard quota; it just blunts scripted bursts against a public worker.
 const RATE = { windowMs: 60_000, max: 150 };
@@ -96,7 +110,7 @@ function allowRequest(request) {
 const READ_ROUTES = new Set([
   '/api/health', '/api/aweme', '/api/comments', '/api/replies',
   '/api/user', '/api/user/posts', '/api/live', '/api/live/messages', '/api/video-url',
-  '/api/ks/photo', '/api/ks/user', '/api/ks/live',
+  '/api/ks/photo', '/api/ks/user', '/api/ks/live', '/api/ks/comments', '/api/ks/replies',
 ]);
 
 const KUAISHOU_HINT = /kuaishou\.com|gifshow\.com|chenzhongtech\.com/i;
@@ -107,6 +121,24 @@ const intParam = (url, name, fallback = 0) => {
   const n = Number(raw);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
 };
+
+/** Resolve a parse result into its full payload; mirrors the per-type routes. */
+async function loadParsed(parsed, ctx) {
+  if (!parsed) return null;
+  if (parsed.platform === 'kuaishou') {
+    if (parsed.type === 'video') return cached(ctx, `ks:photo:${parsed.id}`, 600, () => getKuaishouPhoto(parsed.id));
+    if (parsed.type === 'live') return cached(ctx, `ks:live:${parsed.url}`, 15, () => getKuaishouLive(parsed.url));
+    if (parsed.type === 'user') {
+      const data = await cached(ctx, `ks:user:${parsed.url}`, 300, () => getKuaishouUser(parsed.url));
+      return { ...data, resolved: { url: parsed.url } };
+    }
+    return null;
+  }
+  if (parsed.type === 'video' && parsed.id) {
+    return cached(ctx, `aweme:v2:${parsed.id}`, 600, () => getAweme(parsed.id));
+  }
+  return null;
+}
 
 async function handleApi(request, env, ctx) {
   const url = new URL(request.url);
@@ -135,9 +167,29 @@ async function handleApi(request, env, ctx) {
     if (typeof body?.text !== 'string') return json({ error: '请求格式错误', code: 'BAD_INPUT' }, 400);
     // Kuaishou links are handled by the SSR reader; anything else goes to the
     // Douyin resolver, which rejects foreign hosts on its own.
-    const parsed = KUAISHOU_HINT.test(body.text)
-      ? await resolveKuaishou(body.text)
-      : await resolveShare(body.text);
+    const isKs = KUAISHOU_HINT.test(body.text);
+    // Share codes cost a 302 hop to resolve. A resolved *video* URL is stable
+    // (no signed query), so a repeat paste of the same code can skip that hop.
+    const shortKey = isKs ? `ks:short:${body.text.trim().slice(0, 180)}` : '';
+    let parsed = shortKey ? await cachePeek(shortKey) : null;
+    if (!parsed) {
+      parsed = isKs ? await resolveKuaishou(body.text) : await resolveShare(body.text);
+      if (shortKey && parsed?.type === 'video') {
+        ctx.waitUntil(cached(ctx, shortKey, 1800, async () => parsed).catch(() => null));
+      }
+    }
+
+    // `full=1` folds the follow-up fetch into the same round trip, which is the
+    // hot path for both platforms (one request instead of parse → detail).
+    if (url.searchParams.get('full') === '1') {
+      const data = await loadParsed(parsed, ctx);
+      // Warm the comment cache while the browser paints, so expanding the
+      // comment section feels instant instead of starting a cold fetch.
+      if (parsed.platform === 'kuaishou' && parsed.type === 'video' && data) {
+        ctx.waitUntil(cached(ctx, `ks:cmt:v3:${parsed.id}:`, 300, () => getKuaishouComments(parsed.id, '')));
+      }
+      return json({ ...parsed, data });
+    }
     return json(parsed);
   }
 
@@ -240,13 +292,38 @@ async function handleApi(request, env, ctx) {
     if (!q) return json({ error: '请输入快手号或主页链接' }, 400);
     if (q.length > 2000) return json({ error: '输入内容过长', code: 'BAD_INPUT' }, 400);
     const data = await cached(ctx, `ks:user:${q}`, 300, () => getKuaishouUser(q));
+    // Opening a work from the grid is the next thing this visitor does; warm
+    // the first few so the click does not wait on an upstream round trip.
+    for (const post of (data.posts || []).filter((p) => p.type === 'video').slice(0, 3)) {
+      cacheWarm(ctx, `ks:photo:${post.id}`, 600, () => getKuaishouPhoto(post.id));
+    }
+    return json(data);
+  }
+
+  if (path === '/api/ks/comments') {
+    const id = (url.searchParams.get('id') || '').trim();
+    if (!/^[A-Za-z0-9_.-]{6,}$/.test(id)) return json({ error: '快手作品 ID 不正确' }, 400);
+    const pcursor = (url.searchParams.get('cursor') || '').slice(0, 64);
+    const data = await cached(ctx, `ks:cmt:v3:${id}:${pcursor}`, 300, () => getKuaishouComments(id, pcursor));
+    return json(data);
+  }
+
+  if (path === '/api/ks/replies') {
+    const id = (url.searchParams.get('id') || '').trim();
+    const cid = (url.searchParams.get('comment_id') || '').trim();
+    if (!/^[A-Za-z0-9_.-]{6,}$/.test(id) || !cid) return json({ error: '评论参数不正确' }, 400);
+    const pcursor = (url.searchParams.get('cursor') || '').slice(0, 64);
+    const data = await cached(ctx, `ks:rep:v3:${id}:${cid}:${pcursor}`, 300, () => getKuaishouReplies(id, cid, pcursor));
     return json(data);
   }
 
   if (path === '/api/ks/live') {
     const id = (url.searchParams.get('id') || '').trim().slice(0, 2000);
     if (!id) return json({ error: '快手直播间 ID 不正确' }, 400);
-    const data = await cached(ctx, `ks:live:${id}`, 15, () => getKuaishouLive(id));
+    const fresh = url.searchParams.get('fresh') === '1';
+    const data = fresh
+      ? await getKuaishouLive(id)
+      : await cached(ctx, `ks:live:${id}`, 15, () => getKuaishouLive(id));
     return json(data);
   }
 

@@ -865,17 +865,15 @@ function renderAweme(a) {
     <section class="comments-card" id="comments-card">
       <div class="comments-head">
         <h3>评论 <span class="count" id="comment-count">${fmt(a.stats?.comment)}</span></h3>
-        ${isKs ? '' : `<button class="text-btn" type="button" data-refresh-comments>${ICON.refresh} 刷新</button>`}
+        <button class="text-btn" type="button" data-refresh-comments>${ICON.refresh} 刷新</button>
       </div>
-      <div id="comment-list">${isKs
-        ? '<div class="comment-empty">快手评论接口需要签名，这一版暂未接入，仅显示评论总数。</div>'
-        : '<div class="comment-empty">正在加载评论…</div>'}</div>
+      <div id="comment-list"><div class="comment-empty">正在加载评论…</div></div>
     </section>`;
   state.aweme = a;
-  if (!isKs) loadComments(a.id, true);
+  loadComments(a.id, true);
 }
 
-async function loadAweme(id, historyValue = '', platform = '') {
+async function loadAweme(id, historyValue = '', platform = '', preloaded = null) {
   // Opening a work from the account grid is a fresh parse too. Clear any
   // validation/error banner left over from the previous parse attempt.
   showError($('#parse-error'), '');
@@ -886,9 +884,9 @@ async function loadAweme(id, historyValue = '', platform = '') {
   $('#result').innerHTML = skeletonHtml();
   beginLoading();
   try {
-    const a = platform === 'kuaishou'
+    const a = preloaded || (platform === 'kuaishou'
       ? await api(`/api/ks/photo?id=${encodeURIComponent(id)}`)
-      : await api(`/api/aweme?id=${encodeURIComponent(id)}`);
+      : await api(`/api/aweme?id=${encodeURIComponent(id)}`));
     renderAweme(a);
     saveViewCache('parse', { input: historyValue || state.lastParseText || '', aweme: a });
     if (historyValue) {
@@ -920,26 +918,29 @@ async function doParse(text = null) {
   beginLoading();
   $('#result').innerHTML = skeletonHtml();
   try {
-    const parsed = await api('/api/parse', {
+    // full=1 folds "解析 + 取详情" into one round trip, which removes the
+    // second network hop the old flow paid on every paste.
+    const parsed = await api('/api/parse?full=1', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text: value }),
     });
     const platform = parsed.platform || 'douyin';
+    const preloaded = parsed.data || null;
     if (parsed.type === 'video') {
-      await loadAweme(parsed.id, historyValue, platform);
+      await loadAweme(parsed.id, historyValue, platform, preloaded);
     } else if (parsed.type === 'user') {
       switchView('user');
       $('#result').innerHTML = state.parseEmptyHtml || '';
       const userKey = platform === 'kuaishou' ? (parsed.url || parsed.id) : parsed.sec_uid;
       $('#user-input').value = userKey;
-      await loadUser(userKey);
+      await loadUser(userKey, preloaded);
     } else if (parsed.type === 'live') {
       switchView('live');
       $('#result').innerHTML = state.parseEmptyHtml || '';
       const liveKey = platform === 'kuaishou' ? (parsed.url || parsed.id) : parsed.web_rid;
       $('#live-input').value = liveKey;
-      await loadLive(liveKey);
+      await loadLive(liveKey, preloaded);
     } else {
       throw new Error('暂不支持这种链接');
     }
@@ -1058,7 +1059,10 @@ async function loadComments(id, reset = false, { fresh = false } = {}) {
   const req = ++state.commentsReq;
   state.comments.loading = true;
   try {
-    const data = await api(`/api/comments?id=${encodeURIComponent(id)}&cursor=${cursor}&count=20${fresh ? '&fresh=1' : ''}`);
+    const ks = state.aweme?.platform === 'kuaishou';
+    const data = ks
+      ? await api(`/api/ks/comments?id=${encodeURIComponent(id)}&cursor=${encodeURIComponent(cursor || '')}`)
+      : await api(`/api/comments?id=${encodeURIComponent(id)}&cursor=${cursor}&count=20${fresh ? '&fresh=1' : ''}`);
     // A slower request for a previously opened work must not overwrite the
     // comments of the work that is on screen now.
     if (req !== state.commentsReq || state.aweme?.id !== id) return;
@@ -1076,6 +1080,25 @@ async function loadComments(id, reset = false, { fresh = false } = {}) {
   } finally {
     if (req === state.commentsReq) state.comments.loading = false;
   }
+}
+
+/** Re-poll the room so the viewer counter stays honest without restarting the player. */
+async function refreshKsLive() {
+  const key = state.lastLiveRid;
+  if (!key || state.live?.platform !== 'kuaishou') return;
+  try {
+    const room = await api(`/api/ks/live?id=${encodeURIComponent(key)}&fresh=1`);
+    state.live = { ...state.live, ...room };
+    const online = $('#live-online');
+    if (online) online.textContent = room.online_str || fmt(room.online);
+    const likes = $('#live-likes');
+    if (likes) likes.textContent = fmt(room.like_count);
+    const badge = document.querySelector('.live-badge');
+    if (badge && !room.is_live) {
+      badge.classList.add('ended');
+      badge.innerHTML = '<span class="dot"></span>已结束';
+    }
+  } catch { /* transient poll failure is not worth a toast */ }
 }
 
 function replyHtml(c) {
@@ -1107,6 +1130,34 @@ function renderReplies(cid) {
 async function loadReplies(cid, reset = false) {
   const id = state.aweme?.id;
   if (!id) return;
+  // Kuaishou pages replies through the same comment endpoint; the first page
+  // usually ships with the root comment already, so seed it before fetching.
+  if (state.aweme?.platform === 'kuaishou') {
+    const root = (state.comments.items || []).find((c) => String(c.id) === String(cid));
+    const inline = root?.sub_comments || [];
+    const total = root?.reply_total || inline.length;
+    if (reset || !state.replies[cid]) {
+      state.replies[cid] = { items: inline.slice(), cursor: '', hasMore: total > inline.length, loading: false, total };
+      renderReplies(cid);
+      if (!state.replies[cid].hasMore) return;
+    }
+    const r = state.replies[cid];
+    if (!r.hasMore || r.loading) { renderReplies(cid); return; }
+    r.loading = true;
+    try {
+      const data = await api(`/api/ks/replies?id=${encodeURIComponent(id)}&comment_id=${encodeURIComponent(cid)}&cursor=${encodeURIComponent(r.cursor || '')}`);
+      r.items.push(...(data.comments || []));
+      r.cursor = data.cursor || '';
+      r.hasMore = !!data.has_more;
+      r.total = Math.max(r.total || 0, data.total || 0);
+      renderReplies(cid);
+    } catch (err) {
+      toast(`回复加载失败：${err.message}`, 'err');
+    } finally {
+      r.loading = false;
+    }
+    return;
+  }
   const old = state.replies[cid];
   if (!reset && (!old || old.loading || !old.hasMore)) return;
   const r = reset ? { items: [], cursor: 0, hasMore: true, loading: false, total: 0 } : old;
@@ -1245,7 +1296,7 @@ function updateBatchBar() {
   </div>`;
 }
 
-async function loadUser(q) {
+async function loadUser(q, preloadedUser = null) {
   state.userQuery = q;
   state.user = null;
   state.posts = [];
@@ -1261,7 +1312,7 @@ async function loadUser(q) {
   const platform = detectPlatform(q);
   try {
     if (platform === 'kuaishou') {
-      const data = await api(`/api/ks/user?q=${encodeURIComponent(q)}`);
+      const data = preloadedUser || await api(`/api/ks/user?q=${encodeURIComponent(q)}`);
       state.user = data.user;
       state.posts = data.posts || [];
       state.postsCursor = 0;
@@ -1438,8 +1489,9 @@ function renderLive(room) {
         <p class="lr-sub">${esc(room.owner?.nickname || '主播')} · 房间 ${esc(room.web_rid)}</p>
         <div class="lr-stats">
           <span>在线 <b id="live-online">${esc(room.online_str || fmt(room.online))}</b></span>
-          <span>点赞 <b>${fmt(room.like_count)}</b></span>
+          ${room.like_count ? `<span>点赞 <b id="live-likes">${fmt(room.like_count)}</b></span>` : ''}
           <span>画质 <b>${esc(active.label || '—')}</b></span>
+          ${room.platform === 'kuaishou' ? '<button class="text-btn" type="button" data-refresh-live>刷新状态</button>' : ''}
         </div>
       </div>
     </div>
@@ -1475,7 +1527,7 @@ function renderLive(room) {
           <button class="dm-tab" type="button" data-dm-filter="enter">进场</button>
         </div>
         <div class="dm-list" id="dm-list"><div class="dm-empty">${danmakuOff
-          ? '快手弹幕走 protobuf WebSocket，这一版还没接入；直播画面可以直接看。'
+          ? '快手弹幕只对 App 内客户端开放，第三方连接会被网关直接断开；画面、在线人数和画质都正常。'
           : (live ? '正在连接弹幕…' : '直播已结束')}</div></div>
         <div class="dm-foot"><span class="dot"></span>游客模式 · 仅观看，不发送弹幕</div>
       </div>
@@ -1495,7 +1547,7 @@ function renderLive(room) {
   }
 }
 
-async function loadLive(q) {
+async function loadLive(q, preloadedRoom = null) {
   let input = String(q || '').trim();
   if (!input) { toast('请输入直播间链接或 ID', 'err'); return; }
   state.live = null;
@@ -1512,7 +1564,7 @@ async function loadLive(q) {
   try {
     // Accept a bare URL as well as the whole share text from the app
     // ("...正在直播... https://v.douyin.com/xxxx/ ..."). Let the server extract it.
-    if (/https?:\/\//i.test(input)) {
+    if (/https?:\/\//i.test(input) && !preloadedRoom) {
       const parsed = await api('/api/parse', {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: input }),
       });
@@ -1526,11 +1578,21 @@ async function loadLive(q) {
       }
     }
     if (platform === 'kuaishou') {
-      // Kuaishou keeps the App share query in the URL; a bare id is not enough.
+      // Kuaishou keeps the App share query in the URL; remember the pairing so
+      // a short room id in the input still resolves for this session.
+      state.ksLiveUrls = state.ksLiveUrls || {};
+      if (/^https?:/i.test(key)) state.ksLiveUrls[String(key.match(/\/fw\/live\/([A-Za-z0-9_.-]+)/)?.[1] || '')] = key;
+      else key = state.ksLiveUrls[key] || key;
       state.lastLiveRid = key;
       $('#live-input').value = key;
       historyAdd({ type: 'live', value: key, label: '快手直播间', sub: '解析中…' });
-      const ksRoom = await api(`/api/ks/live?id=${encodeURIComponent(key)}`);
+      const ksRoom = preloadedRoom || await api(`/api/ks/live?id=${encodeURIComponent(key)}`);
+      if (ksRoom.web_rid) {
+        state.ksLiveUrls = state.ksLiveUrls || {};
+        state.ksLiveUrls[ksRoom.web_rid] = key;
+        // Show the room id in the box; the signed URL stays in state.
+        $('#live-input').value = ksRoom.web_rid;
+      }
       renderLive(ksRoom);
       historyUpdate('live', key, {
         label: ksRoom.title || '快手直播间',
@@ -1969,6 +2031,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (has('loadMoreReplies')) { loadReplies(ds.cid, false); return; }
+  if (has('refreshLive')) { refreshKsLive(); return; }
   if (has('loadMoreComments')) { loadComments(state.aweme?.id, false); return; }
   if (has('refreshComments')) { loadComments(state.aweme?.id, true, { fresh: true }); return; }
   if (has('retryParse')) { doParse(state.lastParseText); return; }

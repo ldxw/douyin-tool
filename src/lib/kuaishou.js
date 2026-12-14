@@ -408,13 +408,13 @@ function normalizeRoom(room, requestedId) {
     owner: {
       uid: String(owner.user_id || ''),
       sec_uid: '',
-      nickname: owner.user_name || '',
+      nickname: visibleName(owner.user_name, '快手主播'),
       avatar: toHttps(owner.headurl || firstUrl(owner.headurls)),
     },
     cover: toHttps(stream.coverUrl || stream.originCoverUrl || ''),
-    online: 0,
+    online: Number(String(room.currentWatching || '').replace(/\D/g, '')) || 0,
     online_str: room.currentWatching ? `${room.currentWatching} 人观看` : '',
-    like_count: 0,
+    like_count: num(stream.likeUserCount),
     total_user_str: '',
     default_resolution: streams[0]?.quality || '',
     streams,
@@ -423,7 +423,8 @@ function normalizeRoom(room, requestedId) {
       follow: num(room.counts?.followCount),
       photo: num(room.counts?.photoCount),
     },
-    // Barrage needs the protobuf WebSocket protocol; not wired up yet.
+    // Danmaku needs the livejs websocket, which rejects every handshake we can
+    // produce from the edge (see README notes); the page renders a notice.
     danmaku: false,
   };
 }
@@ -474,10 +475,9 @@ export async function getKuaishouUser(query) {
   };
 }
 
-export async function getKuaishouLive(id) {
+async function loadLiveRoom(id) {
   const target = await pageTarget(id, 'live');
-  const html = await fetchTarget(target);
-  const state = readInitState(html);
+  const state = readInitState(await fetchTarget(target));
   const room = findDeep(state, (node) => node.liveStream && typeof node.liveStream === 'object');
   if (!room) {
     throw new DouyinError(
@@ -486,5 +486,99 @@ export async function getKuaishouLive(id) {
       400,
     );
   }
-  return normalizeRoom(room, safeId(id));
+  return room;
+}
+
+export async function getKuaishouLive(id) {
+  return normalizeRoom(await loadLiveRoom(id), safeId(id));
+}
+
+/* ------------------------------------------------------------------ */
+/* Comments                                                            */
+/* ------------------------------------------------------------------ */
+
+// Some accounts use invisible characters as their name; fall back to a label
+// so the row does not render as an empty gap.
+const visibleName = (value, fallback) => (/[\u4e00-\u9fa5A-Za-z0-9]/.test(String(value || '')) ? value : fallback);
+
+const commentUser = (node) => ({
+  uid: String(node.author_id || node.user_id || ''),
+  nickname: visibleName(node.author_name || node.authorName, '快手用户'),
+  avatar: toHttps(node.headurl || firstUrl(node.headurls)),
+});
+
+// Shaped like the Douyin comment objects so both platforms share one renderer.
+const normalizeComment = (node, subComments = []) => ({
+  id: String(node.comment_id || ''),
+  text: String(node.content || ''),
+  create_time: num(node.timestamp),
+  likes: num(node.likedCount),
+  reply_total: num(node.subCommentCount),
+  ip_label: String(node.authorArea || ''),
+  is_author: false,
+  reply_to: String(node.replyToUserName || ''),
+  user: commentUser(node),
+  sub_comments: subComments.map((reply) => ({
+    ...normalizeComment(reply),
+    reply_to: reply.replyToUserName || '',
+    reply_total: 0,
+    sub_comments: [],
+  })),
+});
+
+/**
+ * Work comments. The H5 REST endpoint answers only when the request is a
+ * POST with a JSON body — a GET with the same params returns `{"result":1}`
+ * and no rows, which is why this path looked unreachable at first.
+ */
+async function fetchCommentsRaw(photoId, pcursor = '', rootCommentId = '') {
+  const pid = safeId(photoId);
+  if (!pid) throw new DouyinError('作品 ID 不正确', 'BAD_INPUT', 400);
+
+  // The same endpoint serves both levels: pass `rootCommentId` and it answers
+  // with that comment's replies instead of the first page of the thread.
+  const body = { photoId: pid, pcursor: String(pcursor || '').slice(0, 64) };
+  if (rootCommentId) body.rootCommentId = safeId(rootCommentId);
+
+  const res = await fetch(`${PAGE_HOST}/rest/wd/photo/comment/list?kpn=KUAISHOU&kpf=PC_WEB`, {
+    method: 'POST',
+    headers: { ...PAGE_HEADERS, 'content-type': 'application/json', cookie: guestCookie() },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new DouyinError('评论加载失败，请稍后重试', 'UPSTREAM', 502);
+
+  const data = await res.json();
+  if (data.result !== 1) throw new DouyinError('评论加载失败，请稍后重试', 'UPSTREAM', 502);
+  return data;
+}
+
+/** First page (or next page) of root comments, with any inline replies. */
+export async function getKuaishouComments(photoId, pcursor = '') {
+  const data = await fetchCommentsRaw(photoId, pcursor);
+  const subs = data.subCommentsMap || {};
+  const roots = (data.rootComments || []).map((node) => normalizeComment(node, (subs[String(node.comment_id || '')] || {}).subComments || []));
+
+  const cursor = String(data.pcursor || '');
+  return {
+    platform: 'kuaishou',
+    total: num(data.commentCount),
+    cursor,
+    has_more: !!cursor && cursor !== 'no_more',
+    comments: roots,
+  };
+}
+
+/** Replies under one root comment ("查看更多回复"). */
+export async function getKuaishouReplies(photoId, rootCommentId, pcursor = '') {
+  const data = await fetchCommentsRaw(photoId, pcursor, rootCommentId);
+  const bucket = (data.subCommentsMap || {})[String(rootCommentId)] || {};
+  const cursor = String(bucket.pcursor || '');
+  const root = (data.rootComments || []).find((node) => String(node.comment_id) === String(rootCommentId));
+  return {
+    platform: 'kuaishou',
+    total: num(root?.subCommentCount),
+    cursor,
+    has_more: !!cursor && cursor !== 'no_more',
+    comments: (bucket.subComments || []).map((node) => normalizeComment(node)),
+  };
 }
