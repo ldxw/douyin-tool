@@ -2,5 +2,5 @@ User-agent: *
 Allow: /
 Disallow: /api/
 
-# 小黄鸭工具站
-Sitemap: https://dytool.cc.cd/sitemap.xml
+# 示例工具站
+Sitemap: https://tool.example.com/sitemap.xml

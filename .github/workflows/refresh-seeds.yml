@@ -84,7 +84,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          SITE_NAME: ${{ vars.SITE_NAME || '小黄鸭工具站' }}
+          SITE_NAME: ${{ vars.SITE_NAME || '示例工具站' }}
         with:
           script: |
             const { owner, repo } = context.repo;

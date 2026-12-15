@@ -5,21 +5,20 @@
 // request resolves.
 
 export const DEFAULT_CLIENT_SITE_CONFIG = Object.freeze({
-  siteName: '小黄鸭工具站',
-  brandName: '小黄鸭工具站',
-  brandEn: 'Duck Tools',
-  siteUrl: 'https://dytool.cc.cd',
-  description: '小黄鸭工具站（dytool.cc.cd）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。',
-  keywords: '抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,小黄鸭工具站',
-  author: '小黄鸭工具站',
-  repoUrl: 'https://github.com/ldxw/douyin-tool',
+  siteName: '示例工具站',
+  brandName: '示例工具站',
+  brandEn: 'Demo Tools',
+  siteUrl: 'https://tool.example.com',
+  description: '示例工具站（tool.example.com）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。',
+  keywords: '抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,示例工具站',
+  author: '示例工具站',
   upstreamRepoUrl: 'https://github.com/xhynice/douyin-tool-cloudflare',
-  ogImage: 'https://dytool.cc.cd/og-cover.png',
+  ogImage: 'https://tool.example.com/og-cover.png',
   faviconUrl: '/favicon.svg',
   appleTouchIcon: '/favicon.svg',
   manifestUrl: '/site.webmanifest',
-  logoUrl: 'https://dytool.cc.cd/favicon.svg',
-  shortName: '小黄鸭',
+  logoUrl: 'https://tool.example.com/favicon.svg',
+  shortName: '示例',
 });
 
 export const SITE_CONFIG_KEYS = Object.freeze(Object.keys(DEFAULT_CLIENT_SITE_CONFIG));
@@ -88,7 +87,6 @@ export function replaceConfigStrings(value, config) {
     [siteHost(d.siteUrl), siteHost(c.siteUrl)],
     [d.siteName, c.siteName],
     [d.brandEn, c.brandEn],
-    [d.repoUrl, c.repoUrl],
     [d.upstreamRepoUrl, c.upstreamRepoUrl],
   ];
   const walk = (node) => {
@@ -174,8 +172,6 @@ export function applySiteConfigToDocument(doc, config) {
     footerLink.textContent = host;
     footerLink.setAttribute('href', home);
   }
-  const repoLink = doc.querySelector('#repo-link');
-  if (repoLink) repoLink.setAttribute('href', c.repoUrl);
   const upstreamLink = doc.querySelector('#upstream-link');
   if (upstreamLink) upstreamLink.setAttribute('href', c.upstreamRepoUrl);
 

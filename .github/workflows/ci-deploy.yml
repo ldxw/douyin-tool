@@ -89,5 +89,5 @@ jobs:
         continue-on-error: true
         run: node scripts/indexnow.mjs
         env:
-          SITE_URL: ${{ vars.DEPLOY_URL || 'https://dytool.cc.cd' }}
-          INDEXNOW_KEY: ${{ vars.INDEXNOW_KEY || 'dytoolcccd2026' }}
+          SITE_URL: ${{ vars.DEPLOY_URL || 'https://tool.example.com' }}
+          INDEXNOW_KEY: ${{ vars.INDEXNOW_KEY || 'indexnowkey0001' }}

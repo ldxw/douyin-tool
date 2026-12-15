@@ -1,7 +1,7 @@
 // Submit the site URL to IndexNow (Bing/Yandex/Seznam/Naver et al.).
 // The key file must already be deployed at /<key>.txt.
-const SITE = (process.env.SITE_URL || 'https://dytool.cc.cd').replace(/\/+$/, '');
-const KEY = process.env.INDEXNOW_KEY || 'dytoolcccd2026';
+const SITE = (process.env.SITE_URL || 'https://tool.example.com').replace(/\/+$/, '');
+const KEY = process.env.INDEXNOW_KEY || 'indexnowkey0001';
 const KEY_LOCATION = process.env.INDEXNOW_KEY_LOCATION || `${SITE}/${KEY}.txt`;
 
 const payload = {

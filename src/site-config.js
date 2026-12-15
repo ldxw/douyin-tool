@@ -11,21 +11,20 @@
 // camelCase (siteName) or as its variable name (SITE_NAME).
 
 export const DEFAULT_SITE_CONFIG = Object.freeze({
-  siteName: '小黄鸭工具站',
-  brandName: '小黄鸭工具站',
-  brandEn: 'Duck Tools',
-  siteUrl: 'https://dytool.cc.cd',
-  description: '小黄鸭工具站（dytool.cc.cd）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。',
-  keywords: '抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,小黄鸭工具站',
-  author: '小黄鸭工具站',
-  repoUrl: 'https://github.com/ldxw/douyin-tool',
+  siteName: '示例工具站',
+  brandName: '示例工具站',
+  brandEn: 'Demo Tools',
+  siteUrl: 'https://tool.example.com',
+  description: '示例工具站（tool.example.com）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。',
+  keywords: '抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,示例工具站',
+  author: '示例工具站',
   upstreamRepoUrl: 'https://github.com/xhynice/douyin-tool-cloudflare',
-  ogImage: 'https://dytool.cc.cd/og-cover.png',
+  ogImage: 'https://tool.example.com/og-cover.png',
   faviconUrl: '/favicon.svg',
   appleTouchIcon: '/favicon.svg',
   manifestUrl: '/site.webmanifest',
-  logoUrl: 'https://dytool.cc.cd/favicon.svg',
-  shortName: '小黄鸭',
+  logoUrl: 'https://tool.example.com/favicon.svg',
+  shortName: '示例',
 });
 
 // Runtime variable name for each config key, shared by all three entries.
@@ -37,7 +36,6 @@ export const SITE_CONFIG_ENV_KEYS = Object.freeze({
   description: 'SITE_DESCRIPTION',
   keywords: 'SITE_KEYWORDS',
   author: 'SITE_AUTHOR',
-  repoUrl: 'REPO_URL',
   upstreamRepoUrl: 'UPSTREAM_REPO_URL',
   ogImage: 'OG_IMAGE',
   faviconUrl: 'FAVICON_URL',
@@ -117,13 +115,14 @@ export function loadSiteConfig(...sources) {
   const oldHost = hostOf(DEFAULT_SITE_CONFIG.siteUrl);
   const newHost = hostOf(config.siteUrl);
   if (!explicit.description) {
-    config.description = config.description
-      .split(DEFAULT_SITE_CONFIG.siteName).join(config.siteName)
-      .split(DEFAULT_SITE_CONFIG.siteUrl).join(config.siteUrl)
-      .split(oldHost).join(newHost);
+    const swap = (text, from, to) => (from && from !== to ? text.split(from).join(to) : text);
+    config.description = swap(config.description, DEFAULT_SITE_CONFIG.siteName, config.siteName);
+    config.description = swap(config.description, DEFAULT_SITE_CONFIG.siteUrl, config.siteUrl);
+    config.description = swap(config.description, oldHost, newHost);
   }
   if (!explicit.keywords) {
-    config.keywords = config.keywords.split(DEFAULT_SITE_CONFIG.siteName).join(config.siteName);
+    const swap = (text, from, to) => (from && from !== to ? text.split(from).join(to) : text);
+    config.keywords = swap(config.keywords, DEFAULT_SITE_CONFIG.siteName, config.siteName);
   }
   if (!explicit.author) config.author = config.siteName;
   if (!explicit.brandName) config.brandName = config.siteName;
@@ -176,16 +175,14 @@ export function applySiteConfigToText(text, config) {
   out = out.replace(`"src": "${d.faviconUrl}"`, `"src": ${JSON.stringify(c.faviconUrl)}`);
   out = out.replace(`"short_name": "${d.shortName}"`, `"short_name": ${JSON.stringify(c.shortName)}`);
 
-  out = out.split(d.logoUrl).join(c.logoUrl);
-  out = out.split(d.ogImage).join(c.ogImage);
-  out = out.split(d.siteUrl).join(c.siteUrl);
-  const oldHost = hostOf(d.siteUrl);
-  const newHost = hostOf(c.siteUrl);
-  if (oldHost !== newHost) out = out.split(oldHost).join(newHost);
-  out = out.split(d.siteName).join(c.siteName);
-  out = out.split(d.brandEn).join(c.brandEn);
-  out = out.split(d.repoUrl).join(c.repoUrl);
-  out = out.split(d.upstreamRepoUrl).join(c.upstreamRepoUrl);
+  const swap = (from, to) => { if (from && from !== to) out = out.split(from).join(to); };
+  swap(d.logoUrl, c.logoUrl);
+  swap(d.ogImage, c.ogImage);
+  swap(d.siteUrl, c.siteUrl);
+  swap(hostOf(d.siteUrl), hostOf(c.siteUrl));
+  swap(d.siteName, c.siteName);
+  swap(d.brandEn, c.brandEn);
+  swap(d.upstreamRepoUrl, c.upstreamRepoUrl);
   return out;
 }
 

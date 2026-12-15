@@ -30,7 +30,7 @@ jobs:
         id: health
         continue-on-error: true
         env:
-          BASE_URL: ${{ vars.DEPLOY_URL || 'https://dytool.cc.cd' }}
+          BASE_URL: ${{ vars.DEPLOY_URL || 'https://tool.example.com' }}
           HEALTH_VIDEO: ${{ vars.HEALTH_VIDEO }}
           HEALTH_IMAGE: ${{ vars.HEALTH_IMAGE }}
           HEALTH_USER: ${{ vars.HEALTH_USER }}
@@ -51,8 +51,8 @@ jobs:
         env:
           REPORT_PATH: health-report.md
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          TARGET_URL: ${{ vars.DEPLOY_URL || 'https://dytool.cc.cd' }}
-          SITE_NAME: ${{ vars.SITE_NAME || '小黄鸭工具站' }}
+          TARGET_URL: ${{ vars.DEPLOY_URL || 'https://tool.example.com' }}
+          SITE_NAME: ${{ vars.SITE_NAME || '示例工具站' }}
         with:
           script: |
             const fs = require('fs');
@@ -68,7 +68,7 @@ jobs:
             const body = [
               '自动健康检查未通过，可能是线上 Worker 不可达、抖音接口变化，或仓库未配置 `DEPLOY_URL`。',
               '',
-              `- 目标：${process.env.TARGET_URL || 'https://dytool.cc.cd'}`,
+              `- 目标：${process.env.TARGET_URL || 'https://tool.example.com'}`,
               `- 本次运行：${process.env.RUN_URL}`,
               '',
               '<details><summary>完整检查报告</summary>',
@@ -90,7 +90,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          SITE_NAME: ${{ vars.SITE_NAME || '小黄鸭工具站' }}
+          SITE_NAME: ${{ vars.SITE_NAME || '示例工具站' }}
         with:
           script: |
             const { owner, repo } = context.repo;

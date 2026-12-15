@@ -1,6 +1,6 @@
 {
-  "name": "小黄鸭工具站",
-  "short_name": "小黄鸭",
+  "name": "示例工具站",
+  "short_name": "示例",
   "description": "抖音作品、图文、账号、直播与弹幕解析下载。",
   "start_url": "/",
   "scope": "/",

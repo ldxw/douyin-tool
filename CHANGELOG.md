@@ -5,7 +5,7 @@
 **一个变量写全套站点配置**
 
 - 新增统一 JSON 变量 `SITE_CONFIG`：把站点名、品牌、域名、描述、关键词、作者、仓库地址、社交封面、favicon、apple-touch-icon、manifest、logo、短名一次性写进一个 JSON，`src/site-config.js` 的 `loadSiteConfig()` 解析后与单个变量同等生效（键可写 camelCase 或变量名；单个变量优先于 JSON；非法 JSON 忽略）。
-- 配置项从 10 个扩到 15 个，新增 `FAVICON_URL`、`APPLE_TOUCH_ICON`、`MANIFEST_URL`、`LOGO_URL`、`SHORT_NAME`；`appleTouchIcon` 默认跟随 favicon，`logoUrl` 由 favicon 与站点根补齐，`shortName` 默认 `小黄鸭`、站名改动后跟随 `SITE_NAME`。
+- 配置项从 10 个扩到 15 个，新增 `FAVICON_URL`、`APPLE_TOUCH_ICON`、`MANIFEST_URL`、`LOGO_URL`、`SHORT_NAME`；`appleTouchIcon` 默认跟随 favicon，`logoUrl` 由 favicon 与站点根补齐，`shortName` 默认 `示例`、站名改动后跟随 `SITE_NAME`。
 - `applySiteConfigToText()` 同步替换 `<link rel="icon">`（含按扩展名推导的 `type`）、`apple-touch-icon`、`manifest`、`site.webmanifest` 的 `icons[].src` 与 `short_name`、JSON-LD 的 `logoUrl`。
 - `public/site-config-client.js` 同步 5 个新字段，`applySiteConfigToDocument()` 更新 icon / apple-touch-icon / manifest 链接与 Organization 的 `logo`，静态托管下浏览器端同样生效。
 - README 补充 `SITE_CONFIG` 统一变量示例与 15 个变量表；版本号升到 `1.3.5`。
@@ -50,7 +50,7 @@
 
 **部署**
 
-- 生产 Worker `xiaohuangya-tool` 上线快手全链路；临时预览站 `dytool-preview` 与本轮一起删除（配置文件 `wrangler.preview.toml` 保留，可随时重建）。
+- 生产 Worker `douyin-tool` 上线快手全链路；临时预览站 `douyin-tool-preview` 与本轮一起删除（配置文件 `wrangler.preview.toml` 保留，可随时重建）。
 
 ## 1.2.0 — 2026-12-14
 

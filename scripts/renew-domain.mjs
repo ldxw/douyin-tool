@@ -4,7 +4,7 @@
 const API = process.env.DNSHE_API_URL || 'https://api005.dnshe.com/index.php?m=domain_hub';
 const KEY = process.env.DNSHE_API_KEY || '';
 const SECRET = process.env.DNSHE_API_SECRET || '';
-const DOMAIN = process.env.DNSHE_DOMAIN || 'dytool.cc.cd';
+const DOMAIN = process.env.DNSHE_DOMAIN || 'tool.example.com';
 const WINDOW_DAYS = Number(process.env.DNSHE_RENEW_WINDOW_DAYS || 185);
 
 if (!KEY || !SECRET) {

@@ -1,5 +1,5 @@
 {
-  "name": "xiaohuangya-tool",
+  "name": "douyin-tool",
   "version": "1.3.5",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "build-eo": "edgeone makers build",
     "deploy": "wrangler deploy",
     "deploy-cf": "wrangler deploy",
-    "deploy-eo": "edgeone makers deploy ./ -n xiaohuangya-tool -e production",
+    "deploy-eo": "edgeone makers deploy ./ -n douyin-tool -e production",
     "seed": "node scripts/mint-seeds.mjs",
     "test": "node scripts/test-api.mjs",
     "health": "node scripts/check-health.mjs",
