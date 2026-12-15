@@ -3,6 +3,12 @@
 // dashboard without editing code. public/index.html keeps the default brand as
 // a static, SEO-friendly fallback; each runtime entry applies overrides per
 // request so a variable change takes effect on the next request.
+//
+// Operators can either set the individual variables (SITE_NAME, SITE_URL, ...)
+// or put everything into one JSON string variable, SITE_CONFIG, e.g.
+//   SITE_CONFIG={"siteName":"工具站","siteUrl":"https://tool.example.com","faviconUrl":"/logo.ico"}
+// Individual variables win over the JSON object, and any key may be written in
+// camelCase (siteName) or as its variable name (SITE_NAME).
 
 export const DEFAULT_SITE_CONFIG = Object.freeze({
   siteName: '小黄鸭工具站',
@@ -15,6 +21,11 @@ export const DEFAULT_SITE_CONFIG = Object.freeze({
   repoUrl: 'https://github.com/ldxw/douyin-tool',
   upstreamRepoUrl: 'https://github.com/xhynice/douyin-tool-cloudflare',
   ogImage: 'https://dytool.cc.cd/og-cover.png',
+  faviconUrl: '/favicon.svg',
+  appleTouchIcon: '/favicon.svg',
+  manifestUrl: '/site.webmanifest',
+  logoUrl: 'https://dytool.cc.cd/favicon.svg',
+  shortName: '小黄鸭',
 });
 
 // Runtime variable name for each config key, shared by all three entries.
@@ -29,7 +40,15 @@ export const SITE_CONFIG_ENV_KEYS = Object.freeze({
   repoUrl: 'REPO_URL',
   upstreamRepoUrl: 'UPSTREAM_REPO_URL',
   ogImage: 'OG_IMAGE',
+  faviconUrl: 'FAVICON_URL',
+  appleTouchIcon: 'APPLE_TOUCH_ICON',
+  manifestUrl: 'MANIFEST_URL',
+  logoUrl: 'LOGO_URL',
+  shortName: 'SHORT_NAME',
 });
+
+// One variable holding every site field as JSON.
+export const SITE_CONFIG_JSON_ENV = 'SITE_CONFIG';
 
 // Strip only real control characters. HTML-significant characters are kept and
 // escaped at the point of use (escapeHtmlAttr for meta attributes), so the
@@ -42,26 +61,56 @@ const escapeHtmlAttr = (value) => String(value)
   .replace(/</g, '&lt;')
   .replace(/>/g, '&gt;');
 const hostOf = (url) => { try { return new URL(url).host; } catch { return String(url); } };
+const iconType = (url) => {
+  if (/\.svg(?:[?#]|$)/i.test(url)) return 'image/svg+xml';
+  if (/\.ico(?:[?#]|$)/i.test(url)) return 'image/x-icon';
+  if (/\.png(?:[?#]|$)/i.test(url)) return 'image/png';
+  return '';
+};
+const absoluteUrl = (url, base) => (/^https?:\/\//i.test(url) ? url
+  : `${base}${url.startsWith('/') ? '' : '/'}${url}`);
+
+/** Parse the SITE_CONFIG JSON variable (string or object) into a plain object. */
+function parseJsonConfig(raw) {
+  if (!raw) return null;
+  let data = raw;
+  if (typeof raw === 'string') {
+    const text = raw.trim();
+    if (!text) return null;
+    try { data = JSON.parse(text); } catch { return null; }
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  return data;
+}
 
 /**
  * Merge runtime variables into the defaults. Later sources never override an
  * earlier source that already supplied a value, so callers pass sources from
- * highest to lowest priority. Derived text fields follow a changed site name
+ * highest to lowest priority. Within one source, individual variables win over
+ * the SITE_CONFIG JSON object. Derived text fields follow a changed site name
  * or domain unless the operator set them explicitly.
  */
 export function loadSiteConfig(...sources) {
   const list = sources.filter(Boolean);
   const explicit = Object.create(null);
   const config = { ...DEFAULT_SITE_CONFIG };
-  for (const [key, envName] of Object.entries(SITE_CONFIG_ENV_KEYS)) {
-    for (const src of list) {
-      const raw = src && src[envName];
-      if (raw === undefined || raw === null) continue;
-      const value = clean(raw);
-      if (!value) continue;
-      config[key] = value;
-      explicit[key] = true;
-      break;
+  const apply = (key, raw) => {
+    if (explicit[key] || raw === undefined || raw === null) return;
+    const value = clean(raw);
+    if (!value) return;
+    config[key] = value;
+    explicit[key] = true;
+  };
+  for (const src of list) {
+    for (const [key, envName] of Object.entries(SITE_CONFIG_ENV_KEYS)) {
+      apply(key, src[envName]);
+    }
+    const json = parseJsonConfig(src[SITE_CONFIG_JSON_ENV]);
+    if (json) {
+      for (const [key, envName] of Object.entries(SITE_CONFIG_ENV_KEYS)) {
+        apply(key, json[key]);
+        apply(key, json[envName]);
+      }
     }
   }
   config.siteUrl = config.siteUrl.replace(/\/+$/, '') || DEFAULT_SITE_CONFIG.siteUrl;
@@ -79,24 +128,22 @@ export function loadSiteConfig(...sources) {
   if (!explicit.author) config.author = config.siteName;
   if (!explicit.brandName) config.brandName = config.siteName;
   if (!explicit.ogImage) config.ogImage = `${config.siteUrl}/og-cover.png`;
+  if (!explicit.appleTouchIcon) config.appleTouchIcon = config.faviconUrl;
+  if (!explicit.logoUrl) config.logoUrl = absoluteUrl(config.faviconUrl, config.siteUrl);
+  if (!explicit.shortName) {
+    config.shortName = config.siteName === DEFAULT_SITE_CONFIG.siteName
+      ? DEFAULT_SITE_CONFIG.shortName
+      : config.siteName;
+  }
   return config;
 }
 
 /** The subset exposed to the browser and to /api/site-config. */
 export function publicSiteConfig(config) {
   const c = config || DEFAULT_SITE_CONFIG;
-  return {
-    siteName: c.siteName,
-    brandName: c.brandName,
-    brandEn: c.brandEn,
-    siteUrl: c.siteUrl,
-    description: c.description,
-    keywords: c.keywords,
-    author: c.author,
-    repoUrl: c.repoUrl,
-    upstreamRepoUrl: c.upstreamRepoUrl,
-    ogImage: c.ogImage,
-  };
+  const out = {};
+  for (const key of Object.keys(DEFAULT_SITE_CONFIG)) out[key] = c[key];
+  return out;
 }
 
 /**
@@ -111,6 +158,25 @@ export function applySiteConfigToText(text, config) {
   out = out.replace(`<meta name="description" content="${d.description}">`, `<meta name="description" content="${escapeHtmlAttr(c.description)}">`);
   out = out.replace(`<meta name="keywords" content="${d.keywords}">`, `<meta name="keywords" content="${escapeHtmlAttr(c.keywords)}">`);
   out = out.replace(`<meta name="author" content="${d.author}">`, `<meta name="author" content="${escapeHtmlAttr(c.author)}">`);
+
+  // Icon links keep the static markup shape; only href (and type) follow config.
+  const favType = iconType(c.faviconUrl);
+  out = out.replace(
+    `<link rel="icon" href="${d.faviconUrl}" type="${iconType(d.faviconUrl)}">`,
+    `<link rel="icon" href="${escapeHtmlAttr(c.faviconUrl)}"${favType ? ` type="${favType}"` : ''}>`,
+  );
+  out = out.replace(
+    `<link rel="apple-touch-icon" href="${d.appleTouchIcon}">`,
+    `<link rel="apple-touch-icon" href="${escapeHtmlAttr(c.appleTouchIcon)}">`,
+  );
+  out = out.replace(
+    `<link rel="manifest" href="${d.manifestUrl}">`,
+    `<link rel="manifest" href="${escapeHtmlAttr(c.manifestUrl)}">`,
+  );
+  out = out.replace(`"src": "${d.faviconUrl}"`, `"src": ${JSON.stringify(c.faviconUrl)}`);
+  out = out.replace(`"short_name": "${d.shortName}"`, `"short_name": ${JSON.stringify(c.shortName)}`);
+
+  out = out.split(d.logoUrl).join(c.logoUrl);
   out = out.split(d.ogImage).join(c.ogImage);
   out = out.split(d.siteUrl).join(c.siteUrl);
   const oldHost = hostOf(d.siteUrl);

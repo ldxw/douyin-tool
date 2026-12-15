@@ -15,6 +15,11 @@ export const DEFAULT_CLIENT_SITE_CONFIG = Object.freeze({
   repoUrl: 'https://github.com/ldxw/douyin-tool',
   upstreamRepoUrl: 'https://github.com/xhynice/douyin-tool-cloudflare',
   ogImage: 'https://dytool.cc.cd/og-cover.png',
+  faviconUrl: '/favicon.svg',
+  appleTouchIcon: '/favicon.svg',
+  manifestUrl: '/site.webmanifest',
+  logoUrl: 'https://dytool.cc.cd/favicon.svg',
+  shortName: '小黄鸭',
 });
 
 export const SITE_CONFIG_KEYS = Object.freeze(Object.keys(DEFAULT_CLIENT_SITE_CONFIG));
@@ -28,6 +33,15 @@ export function mergeSiteConfig(base, incoming) {
   }
   return base;
 }
+
+const iconType = (url) => {
+  if (/\.svg(?:[?#]|$)/i.test(url)) return 'image/svg+xml';
+  if (/\.ico(?:[?#]|$)/i.test(url)) return 'image/x-icon';
+  if (/\.png(?:[?#]|$)/i.test(url)) return 'image/png';
+  return '';
+};
+const absoluteUrl = (url, base) => (/^https?:\/\//i.test(url) ? url
+  : `${base}${url.startsWith('/') ? '' : '/'}${url}`);
 
 /** Normalize a config object and derive fields that depend on others. */
 export function normalizeSiteConfig(input) {
@@ -46,6 +60,13 @@ export function normalizeSiteConfig(input) {
   if (!explicit.has('brandName')) cfg.brandName = cfg.siteName;
   if (!explicit.has('author')) cfg.author = cfg.siteName;
   if (!explicit.has('ogImage')) cfg.ogImage = `${cfg.siteUrl}/og-cover.png`;
+  if (!explicit.has('appleTouchIcon')) cfg.appleTouchIcon = cfg.faviconUrl;
+  if (!explicit.has('logoUrl')) cfg.logoUrl = absoluteUrl(cfg.faviconUrl, cfg.siteUrl);
+  if (!explicit.has('shortName')) {
+    cfg.shortName = cfg.siteName === DEFAULT_CLIENT_SITE_CONFIG.siteName
+      ? DEFAULT_CLIENT_SITE_CONFIG.shortName
+      : cfg.siteName;
+  }
   return cfg;
 }
 
@@ -61,6 +82,7 @@ export function replaceConfigStrings(value, config) {
   const d = DEFAULT_CLIENT_SITE_CONFIG;
   const c = normalizeSiteConfig(config);
   const pairs = [
+    [d.logoUrl, c.logoUrl],
     [d.ogImage, c.ogImage],
     [d.siteUrl, c.siteUrl],
     [siteHost(d.siteUrl), siteHost(c.siteUrl)],
@@ -93,8 +115,8 @@ const setMeta = (doc, selector, value) => {
 
 /**
  * Apply runtime config to the static document: meta tags, canonical, brand
- * text, FAQ summary, footer links and JSON-LD. Uses textContent/setAttribute so
- * configured values are never parsed as HTML.
+ * text, FAQ summary, footer links, icons and JSON-LD. Uses textContent /
+ * setAttribute so configured values are never parsed as HTML.
  */
 export function applySiteConfigToDocument(doc, config) {
   const c = normalizeSiteConfig(config);
@@ -114,6 +136,18 @@ export function applySiteConfigToDocument(doc, config) {
 
   const canonical = doc.querySelector('link[rel="canonical"]');
   if (canonical) canonical.setAttribute('href', home);
+
+  const icon = doc.querySelector('link[rel="icon"]');
+  if (icon) {
+    icon.setAttribute('href', c.faviconUrl);
+    const type = iconType(c.faviconUrl);
+    if (type) icon.setAttribute('type', type);
+    else icon.removeAttribute('type');
+  }
+  const appleIcon = doc.querySelector('link[rel="apple-touch-icon"]');
+  if (appleIcon) appleIcon.setAttribute('href', c.appleTouchIcon);
+  const manifest = doc.querySelector('link[rel="manifest"]');
+  if (manifest) manifest.setAttribute('href', c.manifestUrl);
 
   const brandText = doc.querySelector('.brand-text');
   if (brandText) {
@@ -148,7 +182,13 @@ export function applySiteConfigToDocument(doc, config) {
   const ld = doc.querySelector('#ld-json');
   if (ld && typeof ld.textContent === 'string') {
     try {
-      ld.textContent = JSON.stringify(replaceConfigStrings(JSON.parse(ld.textContent), c));
+      const parsed = JSON.parse(ld.textContent);
+      if (parsed && Array.isArray(parsed['@graph'])) {
+        for (const node of parsed['@graph']) {
+          if (node?.['@type'] === 'Organization' && node.logo) node.logo = c.logoUrl;
+        }
+      }
+      ld.textContent = JSON.stringify(replaceConfigStrings(parsed, c));
     } catch { /* keep static JSON-LD */ }
   }
   return c;

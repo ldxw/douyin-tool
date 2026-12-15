@@ -47,8 +47,24 @@ export const errorResponse = (err) => {
 
 // Read the JSON body with a hard byte cap, including chunked requests that
 // omit Content-Length. The runtime would otherwise buffer the whole body.
+// Some edge runtimes (EdgeOne Pages) expose a request.body stream that is
+// locked or immediately closed even for a well-formed POST; fall back to
+// request.text() there, capped by content-length when the platform declares it.
 async function readLimitedText(request, limit) {
   if (!request.body) return '';
+  const declared = Number(request.headers.get('content-length') || 0);
+  let streamWorks = true;
+  try {
+    if (typeof request.body.getReader !== 'function') streamWorks = false;
+    else {
+      const probe = request.body.getReader();
+      probe.releaseLock();
+    }
+  } catch { streamWorks = false; }
+  if (!streamWorks) {
+    if (declared > limit) throw new DouyinError('内容过长，请只粘贴分享口令或链接', 'TOO_LARGE', 413);
+    return await request.text();
+  }
   const reader = request.body.getReader();
   const chunks = [];
   let total = 0;

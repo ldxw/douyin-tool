@@ -17,6 +17,14 @@ export class DouyinError extends Error {
   }
 }
 
+// timeoutSignal() is missing on some edge runtimes (EdgeOne Pages). Build
+// the same thing from AbortController + setTimeout, which every runtime has.
+export function timeoutSignal(ms) {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(new DOMException('The operation was aborted.', 'AbortError')), ms);
+  return controller.signal;
+}
+
 const seedState = SEEDS.map((s) => ({ ...s, fails: 0, lastOk: 0 }));
 
 // Least-failed / least-recently-successful seed goes first.
@@ -133,7 +141,7 @@ export async function signedGet(path, {
 
       const res = await fetch(url, {
         headers: baseHeaders(seed, referer, live),
-        signal: AbortSignal.timeout(timeout),
+        signal: timeoutSignal(timeout),
         redirect: 'follow',
       });
       const text = await res.text();
@@ -230,7 +238,7 @@ export async function followShare(rawUrl) {
         accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'accept-language': 'zh-CN,zh;q=0.9',
       },
-      signal: AbortSignal.timeout(Math.min(8000, left)),
+      signal: timeoutSignal(Math.min(8000, left)),
     });
     const location = res.headers.get('location');
     if (res.status >= 300 && res.status < 400 && location) {
@@ -265,7 +273,7 @@ async function resolveLiveReflow(rawUrl) {
   try {
     const res = await fetch(rawUrl, {
       headers: { 'user-agent': MOBILE_UA, accept: 'text/html,application/xhtml+xml' },
-      signal: AbortSignal.timeout(10000),
+      signal: timeoutSignal(10000),
     });
     if (res.ok) {
       const html = await res.text();
@@ -414,7 +422,7 @@ export async function resolveVideoCdn(videoId, ratio = '1080p') {
   const res = await fetch(target, {
     redirect: 'manual',
     headers: { 'user-agent': DEVICE.ua, referer: `${WWW}/` },
-    signal: AbortSignal.timeout(10000),
+    signal: timeoutSignal(10000),
   });
   const location = res.headers.get('location');
   if (!location) {
@@ -689,7 +697,7 @@ export async function resolveUser(q) {
     const url = `https://www.iesdouyin.com/web/api/v2/user/info/?${param}=${encodeURIComponent(value)}`;
     const res = await fetch(url, {
       headers: { 'user-agent': MOBILE_UA, accept: 'application/json' },
-      signal: AbortSignal.timeout(15000),
+      signal: timeoutSignal(15000),
     });
     if (!res.ok) return null;
     const json = await res.json();
@@ -814,7 +822,7 @@ export async function fetchLiveMessages(room, cursor = '', internalExt = '') {
       const url = `${LIVE}/webcast/im/fetch/?${fields.map(([k, v]) => `${k}=${encodeStrict(v)}`).join('&')}`;
       const res = await fetch(url, {
         headers: baseHeaders(seed, `${LIVE}/${webRid}`, true),
-        signal: AbortSignal.timeout(20000),
+        signal: timeoutSignal(20000),
       });
       const buf = await res.arrayBuffer();
       if (res.ok && buf.byteLength) {

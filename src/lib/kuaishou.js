@@ -1,4 +1,4 @@
-import { DouyinError } from './douyin.js';
+import { DouyinError, timeoutSignal } from './douyin.js';
 
 /**
  * Kuaishou guest reader.
@@ -120,7 +120,7 @@ export async function followKuaishou(rawUrl) {
         method: 'GET',
         redirect: 'manual',
         headers: PAGE_HEADERS,
-        signal: AbortSignal.timeout(8000),
+        signal: timeoutSignal(8000),
       });
     } catch { return current; }
     const location = res.headers.get('location');
@@ -167,7 +167,7 @@ async function fetchTarget(target) {
         redirect: 'follow',
         // Share pages normally answer in 1–3s; a hung socket would otherwise
         // hold the Worker open until the platform kills the request.
-        signal: AbortSignal.timeout(12000),
+        signal: timeoutSignal(12000),
       });
       if (res.ok) return await res.text();
       lastStatus = res.status;
@@ -556,7 +556,7 @@ async function fetchCommentsRaw(photoId, pcursor = '', rootCommentId = '') {
     method: 'POST',
     headers: { ...PAGE_HEADERS, 'content-type': 'application/json', cookie: guestCookie() },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10000),
+    signal: timeoutSignal(10000),
   });
   if (!res.ok) throw new DouyinError('评论加载失败，请稍后重试', 'UPSTREAM', 502);
 

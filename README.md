@@ -222,9 +222,35 @@ BASE_URL=https://dytool.cc.cd npm run health
 
 配置读取逻辑在 `src/site-config.js`，三个入口共用。变量优先级从高到低：平台注入的环境对象 → `globalThis.__SITE_CONFIG_ENV__` / `globalThis.env` → `process.env`（本地）→ 默认值。
 
+### 一个变量写全套：`SITE_CONFIG`
+
+不想逐项填写时，把全部站点信息写进一个 `SITE_CONFIG` 变量（JSON 字符串，或直接给 JSON 对象），一次配置好。三个部署平台（Cloudflare Workers、EdgeOne Pages/Makers、EdgeOne 站点国内版边缘函数）都识别它——入口共用 `src/site-config.js` 的读取逻辑，变量在哪个平台配都生效：
+
+```json
+{
+  "siteName": "示例工具站",
+  "brandName": "示例工具站",
+  "brandEn": "Demo Tools",
+  "siteUrl": "https://tool.example.com",
+  "description": "示例工具站：抖音、快手一键解析。",
+  "keywords": "抖音解析,快手解析",
+  "author": "示例工具站",
+  "repoUrl": "https://github.com/you/your-tool",
+  "upstreamRepoUrl": "https://github.com/xhynice/douyin-tool-cloudflare",
+  "ogImage": "https://tool.example.com/og-cover.png",
+  "faviconUrl": "/favicon.ico",
+  "appleTouchIcon": "/apple-touch-icon.png",
+  "manifestUrl": "/site.webmanifest",
+  "logoUrl": "https://tool.example.com/favicon.ico",
+  "shortName": "示例"
+}
+```
+
+键可以写 camelCase（`siteName`）也可以用变量名（`SITE_NAME`），两种写法都认；JSON 解析失败、值为空或数组时按未设置处理，不影响其余变量。`SITE_NAME`、`SITE_URL` 等单独变量与 `SITE_CONFIG` 并存时，**单独变量优先**；同一项只取第一个非空值。
+
 | 变量 | 默认 | 作用 |
 | --- | --- | --- |
-| `SITE_NAME` | 小黄鸭工具站 | 站点名，同时作为未显式设置时的品牌名 / 作者 / 描述派生基准 |
+| `SITE_NAME` | 小黄鸭工具站 | 站点名，同时作为未显式设置时的品牌名 / 作者 / 描述 / 短名派生基准 |
 | `BRAND_NAME` | 跟随 `SITE_NAME` | 品牌名 |
 | `BRAND_EN` | Duck Tools | 英文品牌名 |
 | `SITE_URL` | https://dytool.cc.cd | 站点根 URL，决定 canonical / og / 域名替换 |
@@ -234,17 +260,22 @@ BASE_URL=https://dytool.cc.cd npm run health
 | `REPO_URL` | https://github.com/ldxw/douyin-tool | 本仓库地址 |
 | `UPSTREAM_REPO_URL` | https://github.com/xhynice/douyin-tool-cloudflare | 上游署名地址 |
 | `OG_IMAGE` | `${SITE_URL}/og-cover.png` | 社交分享封面 |
+| `FAVICON_URL` | /favicon.svg | 站点图标，`<link rel="icon">` 与 `site.webmanifest` 的 icons；扩展名自动推导 type（svg / ico / png） |
+| `APPLE_TOUCH_ICON` | 跟随 `FAVICON_URL` | iOS 主屏图标 |
+| `MANIFEST_URL` | /site.webmanifest | Web App Manifest 地址 |
+| `LOGO_URL` | `${SITE_URL}` 补齐的 `FAVICON_URL` | Organization 结构化数据的 logo |
+| `SHORT_NAME` | 小黄鸭（站名改动后跟随 `SITE_NAME`） | manifest / 应用短名 |
 
 配置位置：
 
 - **Cloudflare Workers**：`wrangler.toml` 的 `[vars]`，或在 Workers 控制台「Settings → Variables」里改，热更新无需重新部署。
-- **EdgeOne 站点国内版**：控制台「边缘函数 → 变量」或环境变量注入点，变量以全局对象形式出现在边缘函数运行时，入口通过 `globalThis` 读取。
-- **EdgeOne Makers 国际版**：控制台环境变量 / `.env`，构建与运行时都会注入。
+- **EdgeOne Pages（Makers / `douyin-tool.edgeone.dev` 这类站点）**：控制台「项目设置 → 环境变量」里加 `SITE_CONFIG`（一个 JSON 字符串写完全部字段），或按需加单个 `SITE_NAME` / `SITE_URL` 等。Makers 运行时把这些变量挂到 `context.env` 与全局对象上，入口已同时从两处读取；改完**需要重新触发一次部署**（EO 的环境变量在函数实例冷启动时注入，不像 Workers 热更新）。注意 EO 边缘运行时不支持多行变量值，`SITE_CONFIG` 请压成一行 JSON。
+- **EdgeOne 站点国内版（腾讯云边缘函数）**：控制台「边缘函数 → 变量」或环境变量注入点，变量以全局对象形式出现在边缘函数运行时，入口通过 `globalThis` 读取。
 - **本地**：直接设 shell 环境变量后跑 `npm run dev-cf`。
 
 前端标题、meta、canonical、og、仓库链接、域名都由这一套变量驱动；改变量后刷新页面即可看到新品牌，无需清缓存（注入响应带 `cache-control: no-store`）。前端拿不到 `/api/site-config` 时保留 `public/index.html` 里的静态默认值。
 
-**静态托管场景（EdgeOne Pages / 纯静态 CDN）**：`index.html` 由平台直出、不经过边缘函数注入，浏览器侧会在加载时请求 `/api/site-config`，由 `public/site-config-client.js` 把 10 个变量应用到标题、meta、canonical、og、JSON-LD、品牌文本、页脚与仓库链接（`applySiteConfigToDocument`，用 `textContent` / `setAttribute` 写入）。这只影响浏览器渲染后的页面；SEO 爬虫抓到的 HTML 仍是静态默认值，需要爬虫可见时请走带边缘函数注入的部署方式（Cloudflare Workers / EdgeOne 站点国内版）。
+**静态托管场景（EdgeOne Pages / 纯静态 CDN）**：`index.html` 由平台直出、不经过边缘函数注入，浏览器侧会在加载时请求 `/api/site-config`，由 `public/site-config-client.js` 把 15 个变量应用到标题、meta、canonical、og、JSON-LD、favicon / 图标 / manifest 链接、品牌文本、页脚与仓库链接（`applySiteConfigToDocument`，用 `textContent` / `setAttribute` 写入）。这只影响浏览器渲染后的页面；SEO 爬虫抓到的 HTML 仍是静态默认值，需要爬虫可见时请走带边缘函数注入的部署方式（Cloudflare Workers / EdgeOne 站点国内版）。
 
 ## 部署到 Cloudflare Workers
 
@@ -349,7 +380,9 @@ Makers 的路由文件名大小写敏感，`edge-functions/api/[[default]].js` �
 - 在「边缘函数」里新建函数，粘贴 / 打包 `edgeone-site/index.js` 及其依赖的 `src/`；
 - 绑定触发规则要让**所有页面路径**经过该函数（至少 `/`、`*.html`、`/llms.txt`、`/robots.txt`、`/sitemap.xml`、`/site.webmanifest`），不能只绑 `/api/*`。入口对 `/api/*` 走共享管线，其余路径 `fetch(request)` 回源后再注入运行时配置；只绑 `/api/*` 会让静态页面拿不到动态品牌。
 - `edge-functions/` 目录只给 Makers 用，国内版站点不要把它当作入口。
-- 运行时变量在控制台「边缘函数 → 变量 / 环境变量」里设置，入口从 `globalThis.env` / `globalThis.__SITE_CONFIG_ENV__` 读取，改完下一个请求生效。
+- 运行时变量在控制台「边缘函数 → 变量 / 环境变量」里设置，入口从 `globalThis.env` / `globalThis.__SITE_CONFIG_ENV__` 读取，改完下一个请求生效。`SITE_CONFIG` 同样可用（一行 JSON）。
+
+**EdgeOne 运行时兼容性（2026-12 实测）**：EO 边缘函数运行时与 Cloudflare Workers 有两处差异，代码已适配——① `request.body` 流可能被锁定或立即关闭，`readLimitedText()` 探测失败时自动回退 `request.text()`；② `AbortSignal.timeout()` 未实现，所有上游 fetch 用 `timeoutSignal()`（AbortController + setTimeout）代替。使用低于此修复版本的部署产物时，`POST /api/parse` 会返回 400、抖音解析返回 502，重新 `npm run build-eo` + 部署即可。
 
 ### 手动部署（当前采用）
 

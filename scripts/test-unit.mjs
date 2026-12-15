@@ -8,11 +8,11 @@ import {
 } from '../src/lib/kuaishou.js';
 import {
   loadSiteConfig, publicSiteConfig, applySiteConfigToText, injectSiteConfig,
-  DEFAULT_SITE_CONFIG,
+  DEFAULT_SITE_CONFIG, SITE_CONFIG_ENV_KEYS, SITE_CONFIG_JSON_ENV,
 } from '../src/site-config.js';
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, normalizeSiteConfig, siteHost,
-  replaceConfigStrings,
+  replaceConfigStrings, applySiteConfigToDocument,
 } from '../public/site-config-client.js';
 
 test('host whitelist accepts only kuaishou properties', () => {
@@ -183,4 +183,137 @@ test('replaceConfigStrings swaps default brand strings inside JSON-LD', () => {
   assert.equal(out.repo, 'https://github.com/me/new-tool');
   // Original object is not mutated.
   assert.equal(json.name, '小黄鸭工具站');
+});
+test('loadSiteConfig reads the unified SITE_CONFIG JSON variable', () => {
+  const cfg = loadSiteConfig({
+    [SITE_CONFIG_JSON_ENV]: JSON.stringify({
+      siteName: '统一站', siteUrl: 'https://one.example.com/', faviconUrl: '/logo.ico',
+      appleTouchIcon: '/touch.png', shortName: '统', BRAND_EN: 'Uni Tools',
+      SITE_AUTHOR: '统一作者',
+    }),
+  });
+  assert.equal(cfg.siteName, '统一站');
+  assert.equal(cfg.siteUrl, 'https://one.example.com');
+  assert.equal(cfg.faviconUrl, '/logo.ico');
+  assert.equal(cfg.appleTouchIcon, '/touch.png');
+  assert.equal(cfg.shortName, '统');
+  assert.equal(cfg.brandEn, 'Uni Tools');
+  assert.equal(cfg.author, '统一作者');
+  // Derived favicon dependants follow the JSON value.
+  assert.equal(cfg.ogImage, 'https://one.example.com/og-cover.png');
+  assert.equal(cfg.logoUrl, 'https://one.example.com/logo.ico');
+  assert.equal(cfg.brandName, '统一站');
+});
+
+test('loadSiteConfig accepts an object SITE_CONFIG and ignores unusable JSON', () => {
+  const obj = loadSiteConfig({ [SITE_CONFIG_JSON_ENV]: { siteName: '对象站', siteUrl: 'https://obj.example.com' } });
+  assert.equal(obj.siteName, '对象站');
+
+  for (const bad of ['not json{', '[]', '"str"', 'null', '']) {
+    const cfg = loadSiteConfig({ [SITE_CONFIG_JSON_ENV]: bad });
+    assert.equal(cfg.siteName, DEFAULT_SITE_CONFIG.siteName, String(bad));
+  }
+});
+
+test('individual variables win over the SITE_CONFIG JSON', () => {
+  const cfg = loadSiteConfig({
+    SITE_NAME: '单变量站',
+    SITE_URL: 'https://var.example.com',
+    [SITE_CONFIG_JSON_ENV]: JSON.stringify({ siteName: 'JSON站', siteUrl: 'https://json.example.com', brandEn: 'Json Tools' }),
+  });
+  assert.equal(cfg.siteName, '单变量站');
+  assert.equal(cfg.siteUrl, 'https://var.example.com');
+  // Untouched by a single variable, the JSON value still applies.
+  assert.equal(cfg.brandEn, 'Json Tools');
+});
+
+test('derived icon fields follow favicon and site name unless explicit', () => {
+  const derived = loadSiteConfig({ FAVICON_URL: '/a/b.png', SITE_URL: 'https://x.example.com', SITE_NAME: '新站名' });
+  assert.equal(derived.appleTouchIcon, '/a/b.png');
+  assert.equal(derived.logoUrl, 'https://x.example.com/a/b.png');
+  assert.equal(derived.shortName, '新站名');
+
+  const explicit = loadSiteConfig({
+    FAVICON_URL: '/a/b.png', SITE_URL: 'https://x.example.com', SITE_NAME: '新站名',
+    APPLE_TOUCH_ICON: '/touch.ico', LOGO_URL: 'https://cdn.example.com/logo.svg', SHORT_NAME: '短',
+  });
+  assert.equal(explicit.appleTouchIcon, '/touch.ico');
+  assert.equal(explicit.logoUrl, 'https://cdn.example.com/logo.svg');
+  assert.equal(explicit.shortName, '短');
+
+  // Default favicon keeps the original short name when the site name is untouched.
+  const defaults = loadSiteConfig();
+  assert.equal(defaults.appleTouchIcon, DEFAULT_SITE_CONFIG.faviconUrl);
+  assert.equal(defaults.logoUrl, DEFAULT_SITE_CONFIG.logoUrl);
+  assert.equal(defaults.shortName, DEFAULT_SITE_CONFIG.shortName);
+});
+
+test('SITE_CONFIG_ENV_KEYS covers every config key', () => {
+  assert.deepEqual(Object.keys(SITE_CONFIG_ENV_KEYS).sort(), Object.keys(DEFAULT_SITE_CONFIG).sort());
+});
+
+test('applySiteConfigToText rewrites icon links, manifest and short_name', () => {
+  const html = '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
+    + '<link rel="apple-touch-icon" href="/favicon.svg">'
+    + '<link rel="manifest" href="/site.webmanifest">'
+    + '<script type="application/ld+json">{"@type":"Organization","logo":"https://dytool.cc.cd/favicon.svg"}</script>';
+  const out = applySiteConfigToText(html, loadSiteConfig({
+    SITE_NAME: '新站', SITE_URL: 'https://new.example.com',
+    FAVICON_URL: '/logo.ico', APPLE_TOUCH_ICON: '/touch.png', MANIFEST_URL: '/manifest.json',
+    LOGO_URL: 'https://new.example.com/logo.ico',
+  }));
+  assert.ok(out.includes('<link rel="icon" href="/logo.ico" type="image/x-icon">'));
+  assert.ok(out.includes('<link rel="apple-touch-icon" href="/touch.png">'));
+  assert.ok(out.includes('<link rel="manifest" href="/manifest.json">'));
+  assert.ok(out.includes('"logo":"https://new.example.com/logo.ico"'));
+  assert.ok(!out.includes('dytool.cc.cd'));
+
+  const manifest = '{\n  "name": "小黄鸭工具站",\n  "short_name": "小黄鸭",\n  "icons": [\n    { "src": "/favicon.svg", "sizes": "any" }\n  ]\n}';
+  const manifestOut = applySiteConfigToText(manifest, loadSiteConfig({ SITE_NAME: '新站', FAVICON_URL: '/x.ico', SHORT_NAME: '新短名' }));
+  assert.ok(manifestOut.includes('"name": "新站"'));
+  assert.ok(manifestOut.includes('"short_name": "新短名"'));
+  assert.ok(manifestOut.includes('"src": "/x.ico"'));
+});
+
+test('client normalizeSiteConfig derives the new icon fields', () => {
+  const cfg = normalizeSiteConfig({ siteName: '客户端站', siteUrl: 'https://c.example.com', faviconUrl: '/fav.ico' });
+  assert.equal(cfg.appleTouchIcon, '/fav.ico');
+  assert.equal(cfg.logoUrl, 'https://c.example.com/fav.ico');
+  assert.equal(cfg.shortName, '客户端站');
+  const explicit = normalizeSiteConfig({ faviconUrl: '/f.png', appleTouchIcon: '/t.png', logoUrl: 'https://l.example.com/l.png', shortName: '短' });
+  assert.equal(explicit.appleTouchIcon, '/t.png');
+  assert.equal(explicit.logoUrl, 'https://l.example.com/l.png');
+  assert.equal(explicit.shortName, '短');
+});
+
+test('applySiteConfigToDocument updates icon links and JSON-LD logo', () => {
+  const attrs = () => {
+    const map = {};
+    const el = { textContent: '', setAttribute: (k, v) => { map[k] = v; }, removeAttribute: (k) => { delete map[k]; }, appendChild: () => {}, get attributes() { return map; } };
+    return el;
+  };
+  const elements = {};
+  const doc = {
+    querySelector: (sel) => {
+      if (!elements[sel]) elements[sel] = attrs();
+      return elements[sel];
+    },
+    createElement: () => ({ textContent: '' }),
+  };
+  const ld = { textContent: JSON.stringify({ '@graph': [{ '@type': 'Organization', logo: 'https://dytool.cc.cd/favicon.svg', name: '小黄鸭工具站' }] }) };
+  const fakeDoc = {
+    querySelector: (sel) => (sel === '#ld-json' ? ld : doc.querySelector(sel)),
+    createElement: doc.createElement,
+  };
+  applySiteConfigToDocument(fakeDoc, {
+    siteName: '文档站', siteUrl: 'https://d.example.com', faviconUrl: '/logo.png',
+    appleTouchIcon: '/touch.png', manifestUrl: '/manifest.json', logoUrl: 'https://d.example.com/logo.png',
+  });
+  assert.equal(elements['link[rel="icon"]'].attributes.href, '/logo.png');
+  assert.equal(elements['link[rel="icon"]'].attributes.type, 'image/png');
+  assert.equal(elements['link[rel="apple-touch-icon"]'].attributes.href, '/touch.png');
+  assert.equal(elements['link[rel="manifest"]'].attributes.href, '/manifest.json');
+  const parsed = JSON.parse(ld.textContent);
+  assert.equal(parsed['@graph'][0].logo, 'https://d.example.com/logo.png');
+  assert.equal(parsed['@graph'][0].name, '文档站');
 });

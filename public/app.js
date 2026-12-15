@@ -1,7 +1,7 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.3.4';
+} from './site-config-client.js?v=1.3.5';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -47,10 +47,42 @@ async function loadSiteConfig() {
       const merged = mergeSiteConfig({ ...DEFAULT_CLIENT_SITE_CONFIG }, cfg);
       Object.assign(SITE_CONFIG, merged);
       applySiteConfigToDocument(document, SITE_CONFIG);
+      applySiteConfigToManifest(SITE_CONFIG);
     }
   } catch { /* keep static fallback branding */ }
   // Refresh the title for whichever view is active once config has settled.
   document.title = `${VIEW_TITLES[state.view] || VIEW_TITLES.parse} · ${SITE_CONFIG.siteName}`;
+}
+
+// Static hosting (EdgeOne Pages) serves /site.webmanifest straight from the
+// origin, so the platform-wide variable injection never rewrites it. Fetch the
+// static manifest and patch name / short_name / icons in place when it still
+// carries the default brand.
+async function applySiteConfigToManifest(config) {
+  try {
+    const res = await fetch(config.manifestUrl || '/site.webmanifest', { cache: 'no-store' });
+    if (!res.ok) return;
+    const text = await res.text();
+    const manifest = JSON.parse(text);
+    let dirty = false;
+    if (manifest.name === DEFAULT_CLIENT_SITE_CONFIG.siteName && config.siteName !== manifest.name) {
+      manifest.name = config.siteName;
+      dirty = true;
+    }
+    if (manifest.short_name === DEFAULT_CLIENT_SITE_CONFIG.shortName && config.shortName !== manifest.short_name) {
+      manifest.short_name = config.shortName;
+      dirty = true;
+    }
+    const fav = config.faviconUrl;
+    if (Array.isArray(manifest.icons) && fav && manifest.icons.some((icon) => icon?.src === DEFAULT_CLIENT_SITE_CONFIG.faviconUrl && icon.src !== fav)) {
+      manifest.icons = manifest.icons.map((icon) => (icon?.src === DEFAULT_CLIENT_SITE_CONFIG.faviconUrl ? { ...icon, src: fav } : icon));
+      dirty = true;
+    }
+    if (!dirty) return;
+    const blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+    const link = document.querySelector('link[rel="manifest"]');
+    if (link) link.setAttribute('href', URL.createObjectURL(blob));
+  } catch { /* keep the static manifest */ }
 }
 
 const ICON = {
