@@ -707,6 +707,9 @@ svg { display: block; }
 }
 .download-progress[hidden] { display: none !important; }
 .download-progress.show { opacity: 1; transform: translate(-50%, 0); }
+/* 卡片本身保持"点穿"，只有按钮区接收事件：既不挡住底部播放器/页面，
+   又让 暂停 / 取消 真的能点（此前父级 pointer-events:none 会继承给按钮）。 */
+.download-progress.show .dp-actions { pointer-events: auto; }
 .dp-head { display: flex; align-items: center; gap: 12px; }
 .dp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 650; color: var(--text); }
 .dp-pct { flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--accent-text); font-weight: 700; }
@@ -717,7 +720,7 @@ svg { display: block; }
 .dp-foot { display: flex; align-items: center; gap: 10px; min-height: 20px; }
 .dp-meta { flex: 1; min-width: 0; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dp-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.dp-btn { padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: var(--accent-text); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.dp-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--accent-text); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .dp-btn:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .dp-btn-ghost { color: var(--muted); background: transparent; border: 1px solid var(--line); }
 .dp-btn-ghost:hover { color: var(--text); border-color: var(--line-strong); background: transparent; }
