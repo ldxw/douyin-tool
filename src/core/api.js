@@ -45,43 +45,66 @@ export const errorResponse = (err) => {
   return json({ error: err.message || '请求失败', code: err.code || 'BAD_INPUT' }, err.status);
 };
 
-// Read the JSON body with a hard byte cap, including chunked requests that
-// omit Content-Length. The runtime would otherwise buffer the whole body.
-// Some edge runtimes (EdgeOne Pages) expose a request.body stream that is
-// locked or immediately closed even for a well-formed POST; fall back to
-// request.text() there, capped by content-length when the platform declares it.
+// Read the body with a hard byte cap (16 KiB for /api/parse). request.text() is
+// the primary path: EdgeOne Pages' request object may not expose a usable
+// request.body stream at all, while request.text() returns the real payload.
+// Content-Length is checked first to refuse oversized bodies before buffering;
+// the post-read UTF-8 byte length check catches chunked bodies that omit it.
 async function readLimitedText(request, limit) {
-  if (!request.body) return '';
-  const declared = Number(request.headers.get('content-length') || 0);
-  let streamWorks = true;
-  try {
-    if (typeof request.body.getReader !== 'function') streamWorks = false;
-    else {
-      const probe = request.body.getReader();
-      probe.releaseLock();
+  const tooLarge = () => new DouyinError('内容过长，请只粘贴分享口令或链接', 'TOO_LARGE', 413);
+  const declared = Number(request.headers?.get?.('content-length') || 0);
+  if (declared > limit) throw tooLarge();
+
+  const encoder = new TextEncoder();
+  if (typeof request.text === 'function') {
+    try {
+      const text = await request.text();
+      if (typeof text === 'string' && text.length > 0) {
+        if (encoder.encode(text).byteLength > limit) throw tooLarge();
+        return text;
+      }
+    } catch (err) {
+      if (err instanceof DouyinError) throw err;
+      // fall through to the stream path below
     }
-  } catch { streamWorks = false; }
-  if (!streamWorks) {
-    if (declared > limit) throw new DouyinError('内容过长，请只粘贴分享口令或链接', 'TOO_LARGE', 413);
-    return await request.text();
   }
-  const reader = request.body.getReader();
-  const chunks = [];
+
+  const stream = request.body;
+  if (!stream || typeof stream.getReader !== 'function') return '';
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  const parts = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > limit) {
-      await reader.cancel().catch(() => {});
-      throw new DouyinError('内容过长，请只粘贴分享口令或链接', 'TOO_LARGE', 413);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (typeof value === 'string') {
+        total += encoder.encode(value).byteLength;
+        if (total > limit) {
+          await reader.cancel().catch(() => {});
+          throw tooLarge();
+        }
+        parts.push(value);
+      } else {
+        const chunk = ArrayBuffer.isView(value)
+          ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+          : new Uint8Array(value);
+        total += chunk.byteLength;
+        if (total > limit) {
+          await reader.cancel().catch(() => {});
+          throw tooLarge();
+        }
+        parts.push(decoder.decode(chunk, { stream: true }));
+      }
     }
-    chunks.push(value);
+    parts.push(decoder.decode());
+    return parts.join('');
+  } catch (err) {
+    if (err instanceof DouyinError) throw err;
+    try { reader.releaseLock(); } catch { /* ignore */ }
+    return '';
   }
-  const buf = new Uint8Array(total);
-  let off = 0;
-  for (const chunk of chunks) { buf.set(chunk, off); off += chunk.byteLength; }
-  return new TextDecoder().decode(buf);
 }
 
 // Cache entries are addressed by URL, so a 700-character signed share link or a
