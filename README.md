@@ -348,7 +348,7 @@ npx wrangler delete --config wrangler.preview.toml  # 用完即删
 | `INDEXNOW_KEY` | Variable | 默认 `indexnowkey0001` |
 | `EDGEONE_PROJECT` | Variable | EdgeOne 项目名，默认 `douyin-tool` |
 | `EDGEONE_AREA` | Variable | 加速区域，默认 `overseas`（可选 `global` / `chinese-mainland`） |
-| `EDGEONE_LINK_MODE` | Variable | `link` 模式，默认 `link_existing`（项目不存在时不新建） |
+| `EDGEONE_LINK_MODE` | Variable | `link` 模式，默认 `auto`（项目不存在时自动新建 upload 项目；可设 `link_existing` 强制只连已有项目） |
 | `SITE_CONFIG` | Variable | 站点配置一行 JSON；与单变量同时存在时单变量优先 |
 | `SITE_NAME` / `BRAND_NAME` / `BRAND_EN` / `SITE_URL` / `SITE_DESCRIPTION` / `SITE_KEYWORDS` / `SITE_AUTHOR` / `UPSTREAM_REPO_URL` / `OG_IMAGE` / `FAVICON_URL` / `APPLE_TOUCH_ICON` / `MANIFEST_URL` / `LOGO_URL` / `SHORT_NAME` | Variable | 14 个站点配置单变量（见 `src/site-config.js`） |
 
@@ -410,7 +410,7 @@ Makers 的路由文件名大小写敏感，`edge-functions/api/[[default]].js` �
 **首次配置（GitHub 侧，一次性）**
 
 1. 在仓库 **Settings → Secrets and variables → Actions → Secrets** 新建 `EDGEONE_PAGES_API_TOKEN`，值为 EdgeOne 控制台生成的 API Token。
-2. 在 **Variables** 新建 `EDGEONE_PROJECT`（默认 `douyin-tool`）、`EDGEONE_AREA`（默认 `overseas`）、`EDGEONE_LINK_MODE`（默认 `link_existing`），需要改默认值时才建。
+2. 在 **Variables** 新建 `EDGEONE_PROJECT`（默认 `douyin-tool`）、`EDGEONE_AREA`（默认 `overseas`）、`EDGEONE_LINK_MODE`（默认 `auto`），需要改默认值时才建。
 3. 在 **Variables** 新建 `SITE_CONFIG`，粘贴上面「EdgeOne 一行版实例」的一行 JSON；需要覆盖个别字段时再按需新建 `SITE_NAME` 等单变量（单变量优先）。
 
 用 `gh` CLI 一次配完：
@@ -419,7 +419,7 @@ Makers 的路由文件名大小写敏感，`edge-functions/api/[[default]].js` �
 gh secret set EDGEONE_PAGES_API_TOKEN -R <owner>/<repo> --body "<token>"
 gh variable set EDGEONE_PROJECT -R <owner>/<repo> --body "douyin-tool"
 gh variable set EDGEONE_AREA -R <owner>/<repo> --body "overseas"
-gh variable set EDGEONE_LINK_MODE -R <owner>/<repo> --body "link_existing"
+gh variable set EDGEONE_LINK_MODE -R <owner>/<repo> --body "auto"
 gh variable set SITE_CONFIG -R <owner>/<repo> --body '{"siteName":"示例工具站","brandName":"示例工具站","brandEn":"Demo Tools","siteUrl":"https://tool.example.com","description":"示例工具站（tool.example.com）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,示例工具站","author":"示例工具站","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","ogImage":"https://tool.example.com/og-cover.png","faviconUrl":"/favicon.svg","appleTouchIcon":"/favicon.svg","manifestUrl":"/site.webmanifest","logoUrl":"https://tool.example.com/favicon.svg","shortName":"示例"}'
 ```
 
@@ -434,19 +434,20 @@ gh variable set SITE_CONFIG -R <owner>/<repo> --body '{"siteName":"示例工具�
 
 1. `npm ci`；
 2. 检查 `secrets.EDGEONE_PAGES_API_TOKEN`，未配置时后续步骤全部跳过并打 `::notice::`；
-3. `edgeone makers link -n <项目> -a <区域> --mode link_existing --skip-env-sync --json` 写入 `.edgeone/project.json`；
+3. `edgeone makers link -n <项目> -a <区域> --mode auto --skip-env-sync --json` 写入 `.edgeone/project.json`；
 4. 把仓库 Variables 里的 `SITE_CONFIG` 与 14 个站点单变量逐个 `edgeone makers env set` 到 EdgeOne 项目的 `production` 环境（空值跳过）；
 5. `npm run build-eo` 生成 `.edgeone/`；
 6. `edgeone makers deploy ./ -n <项目> -e production -a <区域> --json --skip-ai-gateway-sync` 上传。
 
-`link_existing` 模式在项目不存在时直接报错而不会新建项目；首次需要先在 EdgeOne 控制台创建同名项目
-（或把 `vars.EDGEONE_LINK_MODE` 改成 `auto` / `create_upload`）。
+`auto` 模式在项目不存在时会自动新建 upload 项目（对应报错 `PROJECT_NOT_FOUND`）；如果不想让 CI 新建，
+把 `vars.EDGEONE_LINK_MODE` 改成 `link_existing`，并先在 EdgeOne 控制台创建同名项目，或把
+`vars.EDGEONE_PROJECT` 设为控制台里已有的项目名。`create_upload` 在项目已存在时会报 `PROJECT_ALREADY_EXISTS`。
 EdgeOne 环境变量在部署冷启动时注入，改完变量要重新跑一次部署才会生效。
 
 ```bash
 # 手动部署（token 来自 EdgeOne 控制台 API Token）
 export EDGEONE_PAGES_API_TOKEN=<token>
-npx edgeone makers link -t "$EDGEONE_PAGES_API_TOKEN" -n douyin-tool -a overseas --mode link_existing --skip-env-sync --json
+npx edgeone makers link -t "$EDGEONE_PAGES_API_TOKEN" -n douyin-tool -a overseas --mode auto --skip-env-sync --json
 npx edgeone makers env set SITE_NAME "示例工具站" -e production -t "$EDGEONE_PAGES_API_TOKEN"   # 按需逐个设置
 npm run build-eo
 npm run deploy-eo -- -a overseas

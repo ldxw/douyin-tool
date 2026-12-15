@@ -22,7 +22,7 @@ jobs:
       EDGEONE_PAGES_API_REGION: ${{ vars.EDGEONE_AREA == 'chinese-mainland' && 'china' || 'global' }}
       EDGEONE_PROJECT: ${{ vars.EDGEONE_PROJECT || 'douyin-tool' }}
       EDGEONE_AREA: ${{ vars.EDGEONE_AREA || 'overseas' }}
-      EDGEONE_LINK_MODE: ${{ vars.EDGEONE_LINK_MODE || 'link_existing' }}
+      EDGEONE_LINK_MODE: ${{ vars.EDGEONE_LINK_MODE || 'auto' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
