@@ -76,19 +76,21 @@
 douyin-tool/
 ├─ src/
 │  ├─ index.js            # Cloudflare Workers 入口（绑定 ASSETS 与 Cache API）
+│  ├─ site-config.js      # 运行时配置：变量读取、HTML/文本注入、公开配置
 │  ├─ core/
 │  │  └─ api.js           # 平台无关的共享 API 管线（路由、限流、缓存）
 │  ├─ seeds.js            # 游客 Cookie 种子池（匿名凭证）
 │  ├─ live-guard.js       # 直播 ticket-guard 本地公钥
 │  └─ lib/
 │     ├─ douyin.js        # 抖音接口、签名请求、数据归一化、域名白名单
+│     ├─ kuaishou.js      # 快手 SSR 解析、H5 评论接口、findDeep 取值
 │     ├─ abogus.js        # a_bogus（SM3 / RC4 / 自定义 Base64）
 │     ├─ secsdk.js        # x-secsdk-web-signature
 │     ├─ sm3.js / md5.js  # 纯 JS 哈希
 │     ├─ device.js        # 浏览器指纹参数
 │     └─ proto.js         # 直播 Protobuf wire 解码
 ├─ public/
-│  ├─ index.html          # SEO / GEO meta、JSON-LD、品牌与功能说明
+│  ├─ index.html          # SEO / GEO meta、JSON-LD、品牌与功能说明（静态兜底）
 │  ├─ styles.css
 │  ├─ app.js
 │  ├─ theme.js            # 首屏前应用深浅色，避免闪烁
@@ -100,9 +102,11 @@ douyin-tool/
 │  ├─ site.webmanifest
 │  ├─ dytoolcccd2026.txt  # IndexNow 校验文件
 │  ├─ _headers            # CSP / HSTS / 缓存头
-│  └─ assets/hls.min.js   # 本地 hls.js，仅直播播放时懒加载
+│  └─ assets/
+│     ├─ hls.min.js       # 本地 hls.js，仅直播播放时懒加载
+│     └─ hls.min.js.LICENSE.txt
 ├─ scripts/
-│  ├─ mint-seeds.mjs      # 用真实浏览器刷新游客 Cookie
+│  ├─ mint-seeds.mjs      # 用 Playwright 刷新游客 Cookie（npm run seed）
 │  ├─ test-api.mjs        # 28 项真实作品 / 账号 / 直播 / 快手端到端测试
 │  ├─ test-unit.mjs       # 纯函数单测（链接解析、域名白名单）
 │  ├─ lint.mjs            # 语法 / 资源版本号 / 调试日志 / CSP 守卫
@@ -119,8 +123,11 @@ douyin-tool/
 ├─ edgeone-site/
 │  └─ index.js            # EdgeOne 站点（国内版）边缘函数入口
 ├─ edgeone.json           # EdgeOne Makers 配置（输出目录与响应头）
-├─ wrangler.toml
-└─ package.json
+├─ wrangler.toml          # Cloudflare Workers 生产配置（dytool.cc.cd）
+├─ wrangler.preview.toml  # 临时预览站配置（preview.dytool.cc.cd）
+├─ CHANGELOG.md
+├─ package.json
+└─ package-lock.json
 ```
 
 ## 本地开发
@@ -128,16 +135,18 @@ douyin-tool/
 要求 Node.js 22.19+（Wrangler 4 的硬性要求）。
 
 ```bash
-npm install
+npm install            # 本地首次安装依赖（CI 用 npm ci，走 package-lock.json 精确复现）
 
-# 以 Cloudflare Worker 环境运行
-npm run dev-cf     # http://127.0.0.1:8787
+# 以 Cloudflare Worker 环境运行（零额外依赖）
+npm run dev-cf         # http://127.0.0.1:8787
 
-# 以 EdgeOne Functions 环境运行
-npm run dev-eo     # http://localhost:8088
+# 以 EdgeOne Functions 环境运行（需 EdgeOne 鉴权，见下）
+npm run dev-eo         # http://localhost:8088
 ```
 
-三套入口共用 `src/core/api.js`：`src/index.js`（Workers）、`edge-functions/api/[[default]].js`（EdgeOne Makers 国际版）、`edgeone-site/index.js`（EdgeOne 站点国内版）。`dev` 与 `dev-cf` 等价，保留为旧习惯的短名。
+`npm run dev` 与 `npm run dev-cf` 等价（同为 `wrangler dev`），保留 `dev` 为旧习惯的短名。
+
+三套入口共用 `src/core/api.js`：`src/index.js`（Workers）、`edge-functions/api/[[default]].js`（EdgeOne Makers 国际版）、`edgeone-site/index.js`（EdgeOne 站点国内版）。
 
 `npm run dev-eo`（即 `edgeone makers dev`）需要先鉴权，否则 CLI 直接退出并提示
 `You are not authenticated ... Please provide a token via -t <token> or set the EDGEONE_PAGES_API_TOKEN`：
@@ -156,12 +165,40 @@ npm run dev-eo
 不是纯离线 runner，所以断网或无 token 时无法启动；离线验证 API 语义请用 `npm run dev-cf`
 （同样的 `src/core/api.js`），或直接跑 `npm run test:e2e`。
 
+### 刷新游客 Cookie（可选）
+
+`src/seeds.js` 里的游客 Cookie 会过期，需要时用真实浏览器重签：
+
+```bash
+npx playwright install --with-deps chromium   # 首次安装浏览器（CI 里每轮现装）
+PLAYWRIGHT_CHROMIUM_PATH=/usr/local/bin/chromium npm run seed
+# 等价 node scripts/mint-seeds.mjs，默认签 3 个（SEED_COUNT 可改）
+```
+
+### npm scripts 速查
+
+| 脚本 | 实际命令 | 用途 |
+| --- | --- | --- |
+| `npm run dev-cf` / `dev` | `wrangler dev` | 本地起 Workers 环境 `127.0.0.1:8787` |
+| `npm run dev-eo` | `edgeone makers dev --skip-env-sync --skip-ai-gateway-sync` | 本地起 EdgeOne Makers 环境（需 token） |
+| `npm run build-eo` | `edgeone makers build` | 生成 `.edgeone/`（静态资源 + 边缘函数） |
+| `npm run deploy` / `deploy-cf` | `wrangler deploy` | 部署到 Cloudflare Workers（无独立 build） |
+| `npm run deploy-eo` | `edgeone makers deploy ./ -n xiaohuangya-tool -e production` | 上传 `.edgeone/` 到 EdgeOne Pages |
+| `npm run lint` | `node scripts/lint.mjs` | 语法 / 资源版本号 / 调试日志 / CSP 守卫 |
+| `npm run test:unit` | `node --test scripts/test-unit.mjs` | 纯函数单测 |
+| `npm run test:e2e` / `test` | `node scripts/test-api.mjs` | 28 项真实数据端到端（需先起 dev-cf） |
+| `npm run check` | `npm run lint && npm run test:unit` | CI 门禁（lint + 单测） |
+| `npm run health` | `node scripts/check-health.mjs` | 线上健康检查，写 `health-report.md` |
+| `npm run seed` | `node scripts/mint-seeds.mjs` | 用真实浏览器刷新游客 Cookie |
+
+### 检查与测试
+
 检查与测试分三层，全都不需要额外依赖：
 
 ```bash
 npm run lint        # 语法、资源版本号一致性、调试日志、CSP 关键指令
 npm run test:unit   # 纯函数单测：短链提取、页面识别、域名白名单、host 重写
-npm run test:e2e    # 真实数据端到端（需要先 npm run dev）
+npm run test:e2e    # 真实数据端到端（需先 npm run dev-cf）
 # 或 BASE=http://127.0.0.1:8787 node scripts/test-api.mjs
 ```
 
@@ -212,9 +249,11 @@ BASE_URL=https://dytool.cc.cd npm run health
 ### 手动部署
 
 ```bash
-npx wrangler login
-npx wrangler deploy
+npx wrangler login     # 首次登录；CI 里改用 CLOUDFLARE_API_TOKEN
+npm run deploy         # 等价 npx wrangler deploy，npm run deploy-cf 同义
 ```
+
+Cloudflare Workers 没有单独的构建步骤：`wrangler deploy` 一次完成打包与上传——打包 `src/index.js` 及其依赖，同时上传 `./public` 作为静态资源（`[assets]` 绑定 `ASSETS`，`run_worker_first = true` 保证请求先经过 Worker）。
 
 `wrangler.toml` 已配置：
 
@@ -227,8 +266,8 @@ npx wrangler deploy
 临时预览站用另一份配置（默认不部署，按需临时起）：
 
 ```bash
-npx wrangler deploy --config wrangler.preview.toml   # preview.dytool.cc.cd
-npx wrangler delete --config wrangler.preview.toml   # 用完即删
+npm run deploy -- --config wrangler.preview.toml    # 等价 npx wrangler deploy --config wrangler.preview.toml，preview.dytool.cc.cd
+npx wrangler delete --config wrangler.preview.toml  # 用完即删
 ```
 
 自定义域 `dytool.cc.cd` 需要已在同一个 Cloudflare 账户中激活。首次部署会自动创建 DNS 记录并签发证书。
@@ -241,10 +280,15 @@ npx wrangler delete --config wrangler.preview.toml   # 用完即删
 2. `npm run check`（lint + 单测）；
 3. 启动本地 `wrangler dev`；
 4. 跑 28 项端到端测试；
-5. 测试通过后 `wrangler deploy` 到生产；
+5. 测试通过后 `npm run deploy`（即 `npx wrangler deploy`）到生产；
 6. 调用 IndexNow 提交首页 URL。
 
 任一步失败都不会触发部署。
+
+如果没有配置 Cloudflare 凭据（`CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` 任一为空），
+`test` 仍照常跑 lint、单测与端到端测试，但 `deploy` 里的「Deploy to Cloudflare Workers」和
+「Submit URL to IndexNow」两步会被跳过并打 `::notice::`，workflow 以成功结束，不会因为
+`wrangler deploy` 拿不到凭据而失败。`refresh-seeds.yml` 的部署步骤同理，种子仍会提交到仓库。
 
 需要在仓库 **Settings → Secrets and variables → Actions** 配置：
 
@@ -276,10 +320,20 @@ npx wrangler delete --config wrangler.preview.toml   # 用完即删
 `edgeone.json` 已声明输出目录与全部安全响应头（CSP / HSTS / nosniff / frame-ancestors 等），lint 会校验这些关键指令没有被改动。
 
 ```bash
-# 手动部署（token 来自 EdgeOne 控制台 API Token）
-npx edgeone makers deploy ./public -n xiaohuangya-tool -t <token> -e production
+# 1. 构建：把 public 与 edge-functions/ 编译进 .edgeone/
+npm run build-eo          # 等价 edgeone makers build
+
+# 2. 部署：上传 .edgeone/（token 来自 EdgeOne 控制台 API Token）
+npm run deploy-eo         # 等价 edgeone makers deploy ./ -n xiaohuangya-tool -e production
 # -a global | overseas | chinese-mainland 选择加速区域，国际版站点用 overseas
+# 先 export EDGEONE_PAGES_API_TOKEN=<token> 或用 -t <token>
 ```
+
+`edgeone makers deploy <目录>` 传了目录参数就会跳过自动构建、直接上传该目录内容。
+必须传 `./`（或 `.edgeone`）而不是 `./public`，否则只会上传静态文件，
+不会带上 `edge-functions` 打包产物，部署后 `/api/*` 全部 404。
+`edgeone makers deploy` 不传目录时也会在远端自动执行 build 再上传 `.edgeone/`，
+本地显式两步（`build-eo` + `deploy-eo ./`）与 `OpenList-APIPages` 的写法一致，结果可本地检查。
 
 Makers 的路由文件名大小写敏感，`edge-functions/api/[[default]].js` 是兜底函数，覆盖 `/api/*` 全部路径。
 
@@ -297,18 +351,19 @@ Makers 的路由文件名大小写敏感，`edge-functions/api/[[default]].js` �
 
 ### 手动部署（当前采用）
 
-EdgeOne 部署走手动方式，不接 GitHub 自动部署：
+EdgeOne 部署走手动方式，不接 GitHub 自动部署。本地两步：先 `npm run build-eo` 生成 `.edgeone/`（`assets/` 是静态资源，`edge-functions/index.js` 是打包后的函数，`edge-functions/config.json` 是 `^/api/(.*)$` 路由），再 `npm run deploy-eo` 上传 `./`。脚本等价于 `edgeone makers build` + `edgeone makers deploy ./ -n xiaohuangya-tool -e production`。
 
 ```bash
 # 手动部署（token 来自 EdgeOne 控制台 API Token）
+export EDGEONE_PAGES_API_TOKEN=<token>
+npm run build-eo
 npm run deploy-eo
-# 等价于 edgeone makers deploy ./public -n xiaohuangya-tool -e production
-# 国际版站点加 -a overseas；先 export EDGEONE_PAGES_API_TOKEN=<token> 或用 -t <token>
+# 国际版站点加 -a overseas；或用 npm run deploy-eo -- -a overseas
 ```
 
 EdgeOne Pages 控制台也支持连接 GitHub 自动部署（官方说明：<https://edgeone.ai/products/pages>，
 快速上手 <https://edgeone.ai/document/54208>），当前仓库未启用；需要时可在控制台
-「Pages → 创建项目 → 导入仓库」自行开启，构建命令 `npm run check`、输出目录 `public`。
+「Pages → 创建项目 → 导入仓库」自行开启，填写：安装命令 `npm install`、构建命令 `npm run build-eo`、输出目录 `public`、根目录 `./`。
 
 ## 自动化维护
 
