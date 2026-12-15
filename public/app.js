@@ -711,6 +711,14 @@ let topbarLastY = window.scrollY;
 let topbarTravel = 0;
 let topbarDirection = 0;
 let topbarTicking = false;
+/** 顶栏是 sticky 的，高度会被锚点跳转压在下面；把它量出来写进 --topbar-h。 */
+function syncTopbarHeight() {
+  const bar = $('.topbar');
+  if (!bar) return;
+  const h = Math.round(bar.getBoundingClientRect().height);
+  if (h > 0) document.documentElement.style.setProperty('--topbar-h', `${h}px`);
+}
+
 function setTopbarHidden(hidden) {
   const bar = $('.topbar');
   if (!bar) return;
@@ -758,7 +766,14 @@ window.addEventListener('scroll', onTopbarScroll, { passive: true });
 window.addEventListener('resize', () => {
   if (!mobileTopbarQuery.matches) setTopbarHidden(false);
   resetTopbarScrollState();
+  syncTopbarHeight();
 });
+// 移动端 Tab 折行、系统字体变化都会改高度，量一次不够稳。
+if (window.ResizeObserver) {
+  const bar = $('.topbar');
+  if (bar) new ResizeObserver(syncTopbarHeight).observe(bar);
+}
+document.fonts?.ready.then(syncTopbarHeight).catch(() => {});
 document.addEventListener('focusin', (e) => {
   if (!mobileTopbarQuery.matches || !e.target?.matches?.('input, textarea, select')) return;
   setTopbarHidden(false);
@@ -2504,6 +2519,7 @@ function init() {
     else img.style.visibility = 'hidden';
   }, true);
   try { state.parseEmptyHtml = $('#parse-empty')?.outerHTML || ''; } catch { state.parseEmptyHtml = ''; }
+  syncTopbarHeight();
   initShell();
   bindInputs();
   bindHot();
