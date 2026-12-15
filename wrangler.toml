@@ -3,9 +3,9 @@ main = "src/index.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
 
-routes = [
-  { pattern = "tool.example.com", custom_domain = true }
-]
+# Custom domain is passed at deploy time by CI from the CF_CUSTOM_DOMAIN
+# variable (`wrangler deploy --domain <domain>`), so no route is hard-coded
+# here. Leave it unset to deploy to the workers.dev URL only.
 
 [assets]
 directory = "./public"

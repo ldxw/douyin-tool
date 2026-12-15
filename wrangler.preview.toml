@@ -2,9 +2,8 @@ name = "douyin-tool-preview"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
-routes = [
-  { pattern = "preview.tool.example.com", custom_domain = true }
-]
+# Bind a preview domain at deploy time with --domain <domain> (e.g.
+# `wrangler deploy --config wrangler.preview.toml --domain preview.example.com`).
 
 [assets]
 directory = "./public"

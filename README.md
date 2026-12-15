@@ -121,8 +121,8 @@ douyin-tool/
 ├─ edgeone-site/
 │  └─ index.js            # EdgeOne 站点（国内版）边缘函数入口
 ├─ edgeone.json           # EdgeOne Makers 配置（输出目录与响应头）
-├─ wrangler.toml          # Cloudflare Workers 生产配置（tool.example.com）
-├─ wrangler.preview.toml  # 临时预览站配置（preview.tool.example.com）
+├─ wrangler.toml          # Cloudflare Workers 生产配置（自定义域由 --domain 传入）
+├─ wrangler.preview.toml  # 临时预览站配置（自定义域由 --domain 传入）
 ├─ CHANGELOG.md
 ├─ package.json
 └─ package-lock.json
@@ -180,7 +180,7 @@ PLAYWRIGHT_CHROMIUM_PATH=/usr/local/bin/chromium npm run seed
 | `npm run dev-cf` / `dev` | `wrangler dev` | 本地起 Workers 环境 `127.0.0.1:8787` |
 | `npm run dev-eo` | `edgeone makers dev --skip-env-sync --skip-ai-gateway-sync` | 本地起 EdgeOne Makers 环境（需 token） |
 | `npm run build-eo` | `edgeone makers build` | 生成 `.edgeone/`（静态资源 + 边缘函数） |
-| `npm run deploy` / `deploy-cf` | `wrangler deploy` | 部署到 Cloudflare Workers（无独立 build） |
+| `npm run deploy` / `deploy-cf` | `wrangler deploy` | 部署到 Cloudflare Workers（无独立 build；自定义域用 `-- --domain <域名>`） |
 | `npm run deploy-eo` | `edgeone makers deploy ./ -n douyin-tool -e production` | 上传 `.edgeone/` 到 EdgeOne Pages |
 | `npm run lint` | `node scripts/lint.mjs` | 语法 / 资源版本号 / 调试日志 / CSP 守卫 |
 | `npm run test:unit` | `node --test scripts/test-unit.mjs` | 纯函数单测 |
@@ -291,7 +291,7 @@ EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一�
 
 两个平台同时部署时，GitHub 仓库级 Variables 是共用的，但站点域名、站点名等可能不同（Cloudflare Workers 与 EdgeOne 访问地址不同）。用平台前缀分开：
 
-- Cloudflare 侧读 `CF_` 前缀变量：访问地址 `CF_DEPLOY_URL`（健康检查 / IndexNow 目标，回退 `DEPLOY_URL`）、IndexNow Key `CF_INDEXNOW_KEY`（回退 `INDEXNOW_KEY`），以及整套 `CF_SITE_CONFIG` 与 14 个 `CF_*` 站点单变量（`CF_SITE_NAME` / `CF_BRAND_NAME` / `CF_SITE_URL` …，各回退同名裸变量，共 15 项站点 env）。`ci-deploy.yml` 与 `refresh-seeds.yml` 把非空值转成 `wrangler deploy --var NAME:VALUE` 传回原变量名，Worker 运行时仍只认 `SITE_CONFIG` / `SITE_NAME` 等原名。
+- Cloudflare 侧读 `CF_` 前缀变量：自定义域 `CF_CUSTOM_DOMAIN`（回退 `CUSTOM_DOMAIN`，CI 拼成 `--domain <域名>` 传给 `wrangler deploy`，不设则只走 `workers.dev`）、访问地址 `CF_DEPLOY_URL`（健康检查 / IndexNow 目标，回退 `DEPLOY_URL`）、IndexNow Key `CF_INDEXNOW_KEY`（回退 `INDEXNOW_KEY`），以及整套 `CF_SITE_CONFIG` 与 14 个 `CF_*` 站点单变量（`CF_SITE_NAME` / `CF_BRAND_NAME` / `CF_SITE_URL` …，各回退同名裸变量，共 15 项站点 env）。`ci-deploy.yml` 与 `refresh-seeds.yml` 把非空值转成 `wrangler deploy --var NAME:VALUE` 传回原变量名，Worker 运行时仍只认 `SITE_CONFIG` / `SITE_NAME` 等原名。
 - EdgeOne 侧读 `EO_` 前缀变量：整套 `EO_SITE_CONFIG` 与 14 个 `EO_*` 站点单变量（`EO_SITE_NAME` / `EO_BRAND_NAME` / `EO_SITE_URL` …，各回退同名裸变量，共 15 项站点 env）；`deploy-eo.yml` 与 `refresh-seeds.yml` 把它们 `edgeone makers env set` 到 EdgeOne 项目 `production` 环境，写入时仍用 `SITE_CONFIG` / `SITE_NAME` 等原名。两平台的整套 JSON（`CF_SITE_CONFIG` / `EO_SITE_CONFIG`）字段相同，但 `siteUrl` 及 `ogImage` / `logoUrl` 这类绝对地址要按各自访问地址分别填写。
 - 裸变量（不带平台前缀）是两平台共用的兜底值：`SITE_CONFIG` / `SITE_NAME` / `DEPLOY_URL` 等在对应带前缀变量未设时生效；两个平台要不同配置时必须建带前缀的变量。
 
@@ -317,6 +317,7 @@ EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一�
 
 | 名称 | 用途 |
 | --- | --- |
+| `CF_CUSTOM_DOMAIN` | Cloudflare Workers 自定义域，回退 `CUSTOM_DOMAIN`；非空时 CI 以 `--domain` 绑定（多个用英文逗号分隔），不设则只走 `workers.dev` |
 | `CF_DEPLOY_URL` | Cloudflare Workers 访问地址，回退 `DEPLOY_URL`，再默认 `https://tool.example.com` |
 | `CF_INDEXNOW_KEY` | Cloudflare 侧 IndexNow Key，回退 `INDEXNOW_KEY`，默认 `indexnowkey0001` |
 | `CF_SITE_CONFIG` | Cloudflare 侧站点配置一行 JSON，回退 `SITE_CONFIG`；与单变量同时存在时单变量优先 |
@@ -336,12 +337,13 @@ EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一�
 
 | 名称 | 用途 |
 | --- | --- |
+| `CUSTOM_DOMAIN` | `CF_CUSTOM_DOMAIN` 未设时使用 |
 | `DEPLOY_URL` | `CF_DEPLOY_URL` 未设时使用 |
 | `INDEXNOW_KEY` | `CF_INDEXNOW_KEY` 未设时使用 |
 | `SITE_CONFIG` | `CF_SITE_CONFIG` / `EO_SITE_CONFIG` 未设时使用 |
 | `SITE_NAME` / `BRAND_NAME` / `BRAND_EN` / `SITE_URL` / `SITE_DESCRIPTION` / `SITE_KEYWORDS` / `SITE_AUTHOR` / `UPSTREAM_REPO_URL` / `OG_IMAGE` / `FAVICON_URL` / `APPLE_TOUCH_ICON` / `MANIFEST_URL` / `LOGO_URL` / `SHORT_NAME` | 裸变量兜底：带前缀变量未设时使用 |
 
-站点变量流转：`deploy-eo.yml` 与 `refresh-seeds.yml` 每次部署时把 `EO_*`（回退裸名）的非空值同步到 EdgeOne 项目 `production` 环境；`ci-deploy.yml` 与 `refresh-seeds.yml` 把 `CF_*`（回退裸名）的非空值转成 `--var` 传给 `wrangler deploy`。
+站点变量流转：`deploy-eo.yml` 与 `refresh-seeds.yml` 每次部署时把 `EO_*`（回退裸名）的非空值同步到 EdgeOne 项目 `production` 环境；`ci-deploy.yml` 与 `refresh-seeds.yml` 把 `CF_*`（回退裸名）的非空值转成 `--var` 传给 `wrangler deploy`，并把 `CF_CUSTOM_DOMAIN`（回退 `CUSTOM_DOMAIN`）转成 `--domain`。
 
 ## 部署到 Cloudflare Workers
 
@@ -362,31 +364,40 @@ Cloudflare Workers 没有单独的构建步骤：`wrangler deploy` 一次完成�
 - `main = "src/index.js"`
 - `compatibility_date = "2026-12-01"`
 - `[assets] directory = "./public" binding = "ASSETS"`
-- `routes = [{ pattern = "tool.example.com", custom_domain = true }]`
+
+`wrangler.toml` 不再写死自定义域，而是由部署参数 `--domain` 传入。CI 从仓库 Variables 的 `CF_CUSTOM_DOMAIN`（回退 `CUSTOM_DOMAIN`）读取域名，多个域名用英文逗号分隔，非空时自动拼成 `--domain <域名>` 传给 `wrangler deploy`。该变量不设时只部署到 `workers.dev` 地址，不绑自定义域。
+
+手动绑自定义域：
+
+```bash
+npm run deploy -- --domain your-domain.example.com
+```
+
+该域名需已在同一个 Cloudflare 账户中作为 zone 激活（NS 指向 Cloudflare）。首次带 `--domain` 部署会自动创建 DNS 记录并签发证书。
 
 临时预览站用另一份配置（默认不部署，按需临时起）：
 
 ```bash
-npm run deploy -- --config wrangler.preview.toml    # 等价 npx wrangler deploy --config wrangler.preview.toml，preview.tool.example.com
+npm run deploy -- --config wrangler.preview.toml --domain preview.example.com
 npx wrangler delete --config wrangler.preview.toml  # 用完即删
 ```
-
-自定义域 `tool.example.com` 需要已在同一个 Cloudflare 账户中激活。首次部署会自动创建 DNS 记录并签发证书。
 
 ### GitHub Actions 自动部署（Cloudflare）
 
 #### Cloudflare 首次配置（GitHub 侧，一次性）
 
 1. 在仓库 **Secrets** 新建 `CLOUDFLARE_API_TOKEN`（Workers Scripts / Routes / DNS 编辑权限）与 `CLOUDFLARE_ACCOUNT_ID`。
-2. 在 **Variables** 新建 `CF_SITE_CONFIG`，粘贴上面「一行版实例」的一行 JSON，并把里面的 `siteUrl`（含 `ogImage` / `logoUrl`）换成 Cloudflare Workers 的地址，例如 `https://tool.example.com`；需要覆盖个别字段时再按需新建 `CF_SITE_NAME` 等单变量（单变量优先）。
-3. 在 **Variables** 新建 `CF_DEPLOY_URL`（Cloudflare 访问地址，健康检查 / IndexNow 目标）与 `CF_INDEXNOW_KEY`（IndexNow Key，可省）。
-4. 两平台仅共用裸变量时才建 `SITE_CONFIG` / `SITE_NAME` 等裸变量；两平台配置不同时一律用 `CF_` / `EO_` 前缀。
+2. 在 **Variables** 新建 `CF_CUSTOM_DOMAIN`（要绑定的自定义域，如 `your-domain.example.com`，多个用英文逗号分隔；该域名需已在同一个 Cloudflare 账户中作为 zone 激活）。不设时只部署到 `workers.dev` 地址。
+3. 在 **Variables** 新建 `CF_SITE_CONFIG`，粘贴上面「一行版实例」的一行 JSON，并把里面的 `siteUrl`（含 `ogImage` / `logoUrl`）换成 Cloudflare Workers 的地址，例如 `https://tool.example.com`；需要覆盖个别字段时再按需新建 `CF_SITE_NAME` 等单变量（单变量优先）。
+4. 在 **Variables** 新建 `CF_DEPLOY_URL`（Cloudflare 访问地址，健康检查 / IndexNow 目标）与 `CF_INDEXNOW_KEY`（IndexNow Key，可省）。
+5. 两平台仅共用裸变量时才建 `SITE_CONFIG` / `SITE_NAME` 等裸变量；两平台配置不同时一律用 `CF_` / `EO_` 前缀。
 
 用 `gh` CLI 一次配完（`CF_SITE_CONFIG` 的一行 JSON 照抄「一行版实例」，只改 `siteUrl` 等地址）：
 
 ```bash
 gh secret set CLOUDFLARE_API_TOKEN -R <owner>/<repo> --body "<token>"
 gh secret set CLOUDFLARE_ACCOUNT_ID -R <owner>/<repo> --body "<account-id>"
+gh variable set CF_CUSTOM_DOMAIN -R <owner>/<repo> --body "your-domain.example.com"
 gh variable set CF_SITE_CONFIG -R <owner>/<repo> --body '<一行 JSON，siteUrl 换成 Cloudflare 地址>'
 gh variable set CF_DEPLOY_URL -R <owner>/<repo> --body "https://tool.example.com"
 gh variable set CF_INDEXNOW_KEY -R <owner>/<repo> --body "indexnowkey0001"
@@ -402,7 +413,7 @@ gh variable set CF_INDEXNOW_KEY -R <owner>/<repo> --body "indexnowkey0001"
 2. `npm run check`（lint + 单测）；
 3. 启动本地 `wrangler dev`；
 4. 跑 28 项端到端测试；
-5. 测试通过后把仓库 Variables 里的 `CF_SITE_CONFIG`（回退 `SITE_CONFIG`）与 14 个 `CF_*` 站点单变量（回退裸名）的非空值组装成 `--var NAME:VALUE` 参数，执行 `npm run deploy -- "${args[@]}"`（即 `npx wrangler deploy --var …`）到生产；
+5. 测试通过后把仓库 Variables 里的 `CF_SITE_CONFIG`（回退 `SITE_CONFIG`）与 14 个 `CF_*` 站点单变量（回退裸名）的非空值组装成 `--var NAME:VALUE` 参数，并把 `CF_CUSTOM_DOMAIN`（回退 `CUSTOM_DOMAIN`，逗号分隔）拆成多个 `--domain <域名>`，执行 `npm run deploy -- "${args[@]}"`（即 `npx wrangler deploy --var … --domain …`）到生产；
 6. 配了 `CF_INDEXNOW_KEY`（回退 `INDEXNOW_KEY`）时用 `CF_DEPLOY_URL`（回退 `DEPLOY_URL`，再默认 `https://tool.example.com`）调用 IndexNow 提交首页 URL。
 
 任一步失败都不会触发部署。

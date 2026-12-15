@@ -98,6 +98,7 @@ jobs:
           MANIFEST_URL: ${{ vars.CF_MANIFEST_URL || vars.MANIFEST_URL }}
           LOGO_URL: ${{ vars.CF_LOGO_URL || vars.LOGO_URL }}
           SHORT_NAME: ${{ vars.CF_SHORT_NAME || vars.SHORT_NAME }}
+          CUSTOM_DOMAIN: ${{ vars.CF_CUSTOM_DOMAIN || vars.CUSTOM_DOMAIN }}
         run: |
           set -euo pipefail
           args=()
@@ -122,6 +123,15 @@ jobs:
           add_var MANIFEST_URL "$MANIFEST_URL"
           add_var LOGO_URL "$LOGO_URL"
           add_var SHORT_NAME "$SHORT_NAME"
+          if [ -n "$CUSTOM_DOMAIN" ]; then
+            IFS=',' read -ra domains <<< "$CUSTOM_DOMAIN"
+            for domain in "${domains[@]}"; do
+              domain="${domain//[[:space:]]/}"
+              if [ -n "$domain" ]; then
+                args+=(--domain "$domain")
+              fi
+            done
+          fi
           npm run deploy -- "${args[@]}"
 
       - name: Submit URL to IndexNow
