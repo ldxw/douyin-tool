@@ -80,10 +80,49 @@ jobs:
 
       - name: Deploy refreshed seeds
         if: steps.commit.outputs.changed == 'true' && steps.cf.outputs.enabled == 'true'
-        run: npm run deploy
+        run: |
+          set -euo pipefail
+          args=()
+          add_var() {
+            local name="$1" value="${2:-}"
+            if [ -n "$value" ]; then
+              args+=(--var "$name:$value")
+            fi
+          }
+          add_var SITE_CONFIG "$SITE_CONFIG"
+          add_var SITE_NAME "$SITE_NAME"
+          add_var BRAND_NAME "$BRAND_NAME"
+          add_var BRAND_EN "$BRAND_EN"
+          add_var SITE_URL "$SITE_URL"
+          add_var SITE_DESCRIPTION "$SITE_DESCRIPTION"
+          add_var SITE_KEYWORDS "$SITE_KEYWORDS"
+          add_var SITE_AUTHOR "$SITE_AUTHOR"
+          add_var UPSTREAM_REPO_URL "$UPSTREAM_REPO_URL"
+          add_var OG_IMAGE "$OG_IMAGE"
+          add_var FAVICON_URL "$FAVICON_URL"
+          add_var APPLE_TOUCH_ICON "$APPLE_TOUCH_ICON"
+          add_var MANIFEST_URL "$MANIFEST_URL"
+          add_var LOGO_URL "$LOGO_URL"
+          add_var SHORT_NAME "$SHORT_NAME"
+          npm run deploy -- "${args[@]}"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SITE_CONFIG: ${{ vars.CF_SITE_CONFIG || vars.SITE_CONFIG }}
+          SITE_NAME: ${{ vars.CF_SITE_NAME || vars.SITE_NAME }}
+          BRAND_NAME: ${{ vars.CF_BRAND_NAME || vars.BRAND_NAME }}
+          BRAND_EN: ${{ vars.CF_BRAND_EN || vars.BRAND_EN }}
+          SITE_URL: ${{ vars.CF_SITE_URL || vars.SITE_URL }}
+          SITE_DESCRIPTION: ${{ vars.CF_SITE_DESCRIPTION || vars.SITE_DESCRIPTION }}
+          SITE_KEYWORDS: ${{ vars.CF_SITE_KEYWORDS || vars.SITE_KEYWORDS }}
+          SITE_AUTHOR: ${{ vars.CF_SITE_AUTHOR || vars.SITE_AUTHOR }}
+          UPSTREAM_REPO_URL: ${{ vars.CF_UPSTREAM_REPO_URL || vars.UPSTREAM_REPO_URL }}
+          OG_IMAGE: ${{ vars.CF_OG_IMAGE || vars.OG_IMAGE }}
+          FAVICON_URL: ${{ vars.CF_FAVICON_URL || vars.FAVICON_URL }}
+          APPLE_TOUCH_ICON: ${{ vars.CF_APPLE_TOUCH_ICON || vars.APPLE_TOUCH_ICON }}
+          MANIFEST_URL: ${{ vars.CF_MANIFEST_URL || vars.MANIFEST_URL }}
+          LOGO_URL: ${{ vars.CF_LOGO_URL || vars.LOGO_URL }}
+          SHORT_NAME: ${{ vars.CF_SHORT_NAME || vars.SHORT_NAME }}
 
       - name: Check EdgeOne credentials
         id: eo
@@ -116,21 +155,21 @@ jobs:
       - name: Sync site variables to EdgeOne
         if: steps.commit.outputs.changed == 'true' && steps.eo.outputs.enabled == 'true'
         env:
-          SITE_CONFIG: ${{ vars.SITE_CONFIG }}
-          SITE_NAME: ${{ vars.SITE_NAME }}
-          BRAND_NAME: ${{ vars.BRAND_NAME }}
-          BRAND_EN: ${{ vars.BRAND_EN }}
-          SITE_URL: ${{ vars.SITE_URL }}
-          SITE_DESCRIPTION: ${{ vars.SITE_DESCRIPTION }}
-          SITE_KEYWORDS: ${{ vars.SITE_KEYWORDS }}
-          SITE_AUTHOR: ${{ vars.SITE_AUTHOR }}
-          UPSTREAM_REPO_URL: ${{ vars.UPSTREAM_REPO_URL }}
-          OG_IMAGE: ${{ vars.OG_IMAGE }}
-          FAVICON_URL: ${{ vars.FAVICON_URL }}
-          APPLE_TOUCH_ICON: ${{ vars.APPLE_TOUCH_ICON }}
-          MANIFEST_URL: ${{ vars.MANIFEST_URL }}
-          LOGO_URL: ${{ vars.LOGO_URL }}
-          SHORT_NAME: ${{ vars.SHORT_NAME }}
+          SITE_CONFIG: ${{ vars.EO_SITE_CONFIG || vars.SITE_CONFIG }}
+          SITE_NAME: ${{ vars.EO_SITE_NAME || vars.SITE_NAME }}
+          BRAND_NAME: ${{ vars.EO_BRAND_NAME || vars.BRAND_NAME }}
+          BRAND_EN: ${{ vars.EO_BRAND_EN || vars.BRAND_EN }}
+          SITE_URL: ${{ vars.EO_SITE_URL || vars.SITE_URL }}
+          SITE_DESCRIPTION: ${{ vars.EO_SITE_DESCRIPTION || vars.SITE_DESCRIPTION }}
+          SITE_KEYWORDS: ${{ vars.EO_SITE_KEYWORDS || vars.SITE_KEYWORDS }}
+          SITE_AUTHOR: ${{ vars.EO_SITE_AUTHOR || vars.SITE_AUTHOR }}
+          UPSTREAM_REPO_URL: ${{ vars.EO_UPSTREAM_REPO_URL || vars.UPSTREAM_REPO_URL }}
+          OG_IMAGE: ${{ vars.EO_OG_IMAGE || vars.OG_IMAGE }}
+          FAVICON_URL: ${{ vars.EO_FAVICON_URL || vars.FAVICON_URL }}
+          APPLE_TOUCH_ICON: ${{ vars.EO_APPLE_TOUCH_ICON || vars.APPLE_TOUCH_ICON }}
+          MANIFEST_URL: ${{ vars.EO_MANIFEST_URL || vars.MANIFEST_URL }}
+          LOGO_URL: ${{ vars.EO_LOGO_URL || vars.LOGO_URL }}
+          SHORT_NAME: ${{ vars.EO_SHORT_NAME || vars.SHORT_NAME }}
         run: |
           set -euo pipefail
           set_var() {
@@ -177,7 +216,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          SITE_NAME: ${{ vars.SITE_NAME || '示例工具站' }}
+          SITE_NAME: ${{ vars.EO_SITE_NAME || vars.SITE_NAME || vars.CF_SITE_NAME || '示例工具站' }}
         with:
           script: |
             const { owner, repo } = context.repo;

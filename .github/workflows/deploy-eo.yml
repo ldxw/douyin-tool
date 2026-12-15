@@ -60,21 +60,21 @@ jobs:
       - name: Sync site variables to EdgeOne
         if: steps.eo.outputs.enabled == 'true'
         env:
-          SITE_CONFIG: ${{ vars.SITE_CONFIG }}
-          SITE_NAME: ${{ vars.SITE_NAME }}
-          BRAND_NAME: ${{ vars.BRAND_NAME }}
-          BRAND_EN: ${{ vars.BRAND_EN }}
-          SITE_URL: ${{ vars.SITE_URL }}
-          SITE_DESCRIPTION: ${{ vars.SITE_DESCRIPTION }}
-          SITE_KEYWORDS: ${{ vars.SITE_KEYWORDS }}
-          SITE_AUTHOR: ${{ vars.SITE_AUTHOR }}
-          UPSTREAM_REPO_URL: ${{ vars.UPSTREAM_REPO_URL }}
-          OG_IMAGE: ${{ vars.OG_IMAGE }}
-          FAVICON_URL: ${{ vars.FAVICON_URL }}
-          APPLE_TOUCH_ICON: ${{ vars.APPLE_TOUCH_ICON }}
-          MANIFEST_URL: ${{ vars.MANIFEST_URL }}
-          LOGO_URL: ${{ vars.LOGO_URL }}
-          SHORT_NAME: ${{ vars.SHORT_NAME }}
+          SITE_CONFIG: ${{ vars.EO_SITE_CONFIG || vars.SITE_CONFIG }}
+          SITE_NAME: ${{ vars.EO_SITE_NAME || vars.SITE_NAME }}
+          BRAND_NAME: ${{ vars.EO_BRAND_NAME || vars.BRAND_NAME }}
+          BRAND_EN: ${{ vars.EO_BRAND_EN || vars.BRAND_EN }}
+          SITE_URL: ${{ vars.EO_SITE_URL || vars.SITE_URL }}
+          SITE_DESCRIPTION: ${{ vars.EO_SITE_DESCRIPTION || vars.SITE_DESCRIPTION }}
+          SITE_KEYWORDS: ${{ vars.EO_SITE_KEYWORDS || vars.SITE_KEYWORDS }}
+          SITE_AUTHOR: ${{ vars.EO_SITE_AUTHOR || vars.SITE_AUTHOR }}
+          UPSTREAM_REPO_URL: ${{ vars.EO_UPSTREAM_REPO_URL || vars.UPSTREAM_REPO_URL }}
+          OG_IMAGE: ${{ vars.EO_OG_IMAGE || vars.OG_IMAGE }}
+          FAVICON_URL: ${{ vars.EO_FAVICON_URL || vars.FAVICON_URL }}
+          APPLE_TOUCH_ICON: ${{ vars.EO_APPLE_TOUCH_ICON || vars.APPLE_TOUCH_ICON }}
+          MANIFEST_URL: ${{ vars.EO_MANIFEST_URL || vars.MANIFEST_URL }}
+          LOGO_URL: ${{ vars.EO_LOGO_URL || vars.LOGO_URL }}
+          SHORT_NAME: ${{ vars.EO_SHORT_NAME || vars.SHORT_NAME }}
         run: |
           set -euo pipefail
           set_var() {

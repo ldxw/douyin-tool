@@ -206,23 +206,42 @@ npm run test:e2e    # 真实数据端到端（需先 npm run dev-cf）
 
 测试对象是公开作品与公开账号，快照类断言只用稳定字段（不比对点赞数）；直播间下播时接口仍可访问，不判定为故障。
 
-部署后跑线上健康检查：
+部署后跑线上健康检查（自动化与失败告警见「自动化维护」的「线上健康检查」）：
 
 ```bash
 BASE_URL=https://tool.example.com npm run health
 ```
 
-检查覆盖首页、`/api/health`、作品链接解析、作品 / 图文、视频直链解析、评论、账号资料 / 作品、直播间和弹幕；失败自动重试，报告写入 `health-report.md`。
-
 ## 运行时配置（变量驱动）
 
-站点名、品牌名、域名、上游仓库地址等都可以用环境变量覆盖，**改变量后下一个请求即生效**，不必改代码或重新构建。`public/index.html` 保留默认品牌作为静态兜底（SEO / 无配置场景），三个入口在每次请求时把当前变量值注入 HTML 与文本响应，`/api/site-config` 把同一份配置下发给前端。
+站点名、品牌名、域名、上游仓库地址等都可以用环境变量覆盖，不必改代码。生效时机分两条路线：直接在平台控制台配的运行时变量（或 `npm run dev-cf` 的本地 shell 环境变量）**下一个请求即生效**；配在仓库 Variables 里的则要重跑一次对应部署，由 workflow 注入后才生效——Cloudflare 侧是 `wrangler deploy --var`，EdgeOne 侧是 `edgeone makers env set` 后重新部署（详见「Cloudflare 与 EdgeOne 变量分开配置」）。`public/index.html` 保留默认品牌作为静态兜底（SEO / 无配置场景），三个入口在每次请求时把当前变量值注入 HTML 与文本响应，`/api/site-config` 把同一份配置下发给前端。
 
 配置读取逻辑在 `src/site-config.js`，三个入口共用。变量优先级从高到低：平台注入的环境对象 → `globalThis.__SITE_CONFIG_ENV__` / `globalThis.env` → `process.env`（本地）→ 默认值。
 
+### 站点变量一览
+
+单个变量与整套 `SITE_CONFIG` 都能驱动配置；单变量与 `SITE_CONFIG` 同时存在时，**单变量优先**。在 GitHub 仓库 Variables 里按平台加前缀（`CF_` / `EO_`），未设时回退同名裸变量（详见「Cloudflare 与 EdgeOne 变量分开配置」）。
+
+| 变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `SITE_NAME` | `示例工具站` | 站点名（标题、页脚、JSON-LD）；`BRAND_NAME` / `SITE_AUTHOR` / `SHORT_NAME` 未设时跟随它 |
+| `BRAND_NAME` | `示例工具站` | 品牌显示名 |
+| `BRAND_EN` | `Demo Tools` | 英文品牌名 |
+| `SITE_URL` | `https://tool.example.com` | 站点绝对地址（canonical、og:url、绝对链接前缀） |
+| `SITE_DESCRIPTION` | 见 `src/site-config.js` | meta description 与 JSON-LD 描述 |
+| `SITE_KEYWORDS` | `抖音解析,快手解析,…` | meta keywords |
+| `SITE_AUTHOR` | `示例工具站` | meta author |
+| `UPSTREAM_REPO_URL` | `https://github.com/xhynice/douyin-tool-cloudflare` | 页脚上游仓库链接 |
+| `OG_IMAGE` | `${SITE_URL}/og-cover.png` | 社交分享图 |
+| `FAVICON_URL` | `/favicon.svg` | favicon 路径 |
+| `APPLE_TOUCH_ICON` | 跟随 `FAVICON_URL` | apple-touch-icon 路径 |
+| `MANIFEST_URL` | `/site.webmanifest` | webmanifest 路径 |
+| `LOGO_URL` | `${SITE_URL}/favicon.svg` | JSON-LD logo 绝对地址 |
+| `SHORT_NAME` | `示例` | manifest `short_name` |
+
 ### 一个变量写全套：`SITE_CONFIG`
 
-不想逐项填写时，把全部站点信息写进一个 `SITE_CONFIG` 变量（JSON 字符串，或直接给 JSON 对象），一次配置好。三个部署平台（Cloudflare Workers、EdgeOne Pages/Makers、EdgeOne 站点国内版边缘函数）都识别它——入口共用 `src/site-config.js` 的读取逻辑，变量在哪个平台配都生效：
+不想逐项填写时，把全部站点信息写进一个 JSON 变量（运行时读的是原名 `SITE_CONFIG`），一次配置好。三个部署平台（Cloudflare Workers、EdgeOne Pages/Makers、EdgeOne 站点国内版边缘函数）都识别它——入口共用 `src/site-config.js` 的读取逻辑。在 GitHub 仓库 Variables 里则按平台前缀分别建 `CF_SITE_CONFIG` / `EO_SITE_CONFIG`（回退 `SITE_CONFIG`）：`ci-deploy.yml`、`deploy-eo.yml`、`refresh-seeds.yml` 部署时把各自前缀的值以原名 `SITE_CONFIG` 注入到对应平台，两个平台可以给不同的站点配置——两份 JSON 字段相同，但 **`siteUrl` 要按平台各填自己的访问地址**，指向站点的绝对地址（`ogImage`、`logoUrl`）随之各写一份。平台控制台或本地开发直接配原名 `SITE_CONFIG` 即可：
 
 ```json
 {
@@ -245,9 +264,9 @@ BASE_URL=https://tool.example.com npm run health
 
 键可以写 camelCase（`siteName`）也可以用变量名（`SITE_NAME`），两种写法都认；JSON 解析失败、值为空或数组时按未设置处理，不影响其余变量。`SITE_NAME`、`SITE_URL` 等单独变量与 `SITE_CONFIG` 并存时，**单独变量优先**；同一项只取第一个非空值。
 
-#### EdgeOne 一行版实例
+#### 一行版实例（Cloudflare / EdgeOne 通用）
 
-EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一行 JSON。下面这份是当前站点默认值的完整实例，整行复制到 EdgeOne 项目「环境变量 → production」的 `SITE_CONFIG`，或填到仓库 Variables 的 `SITE_CONFIG`（`deploy-eo.yml` 会同步过去）：
+EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一行 JSON；Cloudflare 侧 `CF_SITE_CONFIG` 同样用这一份一行 JSON。下面这份是当前站点默认值的完整实例，整行复制到平台控制台的 `SITE_CONFIG`（EdgeOne 项目「环境变量 → production」，或 Workers 控制台「Settings → Variables」），或填到仓库 Variables 的 `EO_SITE_CONFIG` / `CF_SITE_CONFIG`（`deploy-eo.yml` / `refresh-seeds.yml` 同步 EdgeOne，`ci-deploy.yml` / `refresh-seeds.yml` 用 `--var` 注入 Cloudflare；两平台站点配置不同时用平台前缀，见下面「Cloudflare 与 EdgeOne 变量分开配置」）。两平台的 JSON 字段相同，但 **`siteUrl`（以及 `ogImage` / `logoUrl` 这类绝对地址）要按平台各写自己地址**：
 
 ```json
 {"siteName":"示例工具站","brandName":"示例工具站","brandEn":"Demo Tools","siteUrl":"https://tool.example.com","description":"示例工具站（tool.example.com）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,示例工具站","author":"示例工具站","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","ogImage":"https://tool.example.com/og-cover.png","faviconUrl":"/favicon.svg","appleTouchIcon":"/favicon.svg","manifestUrl":"/site.webmanifest","logoUrl":"https://tool.example.com/favicon.svg","shortName":"示例"}
@@ -259,35 +278,70 @@ EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一�
 {"siteName":"示例工具站","siteUrl":"https://tool.example.com"}
 ```
 
-改完 EO 变量需重新触发一次部署才会生效；同样的一行 JSON 也可以直接填在 Cloudflare 的 `[vars]` 或控制台变量里（Workers 热更新，不用重新部署）。
-
-| 变量 | 默认 | 作用 |
-| --- | --- | --- |
-| `SITE_NAME` | 示例工具站 | 站点名，同时作为未显式设置时的品牌名 / 作者 / 描述 / 短名派生基准 |
-| `BRAND_NAME` | 跟随 `SITE_NAME` | 品牌名 |
-| `BRAND_EN` | Demo Tools | 英文品牌名 |
-| `SITE_URL` | https://tool.example.com | 站点根 URL，决定 canonical / og / 域名替换 |
-| `SITE_DESCRIPTION` | 见默认配置 | meta description，支持含 `<` `"` 的值（会自动转义） |
-| `SITE_KEYWORDS` | 见默认配置 | meta keywords |
-| `SITE_AUTHOR` | 跟随 `SITE_NAME` | meta author |
-| `UPSTREAM_REPO_URL` | https://github.com/xhynice/douyin-tool-cloudflare | 上游署名地址 |
-| `OG_IMAGE` | `${SITE_URL}/og-cover.png` | 社交分享封面 |
-| `FAVICON_URL` | /favicon.svg | 站点图标，`<link rel="icon">` 与 `site.webmanifest` 的 icons；扩展名自动推导 type（svg / ico / png） |
-| `APPLE_TOUCH_ICON` | 跟随 `FAVICON_URL` | iOS 主屏图标 |
-| `MANIFEST_URL` | /site.webmanifest | Web App Manifest 地址 |
-| `LOGO_URL` | `${SITE_URL}` 补齐的 `FAVICON_URL` | Organization 结构化数据的 logo |
-| `SHORT_NAME` | 示例（站名改动后跟随 `SITE_NAME`） | manifest / 应用短名 |
+改完两端任一侧的变量（仓库 Variables 里的 `CF_SITE_CONFIG` / `EO_SITE_CONFIG` 或控制台手改）都要重跑一次对应部署才会生效：EdgeOne 同步后重新部署（`env set` 后 `build-eo` + `deploy`），Cloudflare 由 workflow 在 `wrangler deploy` 时用 `--var NAME:VALUE` 注入（见下面「Cloudflare 与 EdgeOne 变量分开配置」）。手动在本地跑 `npm run deploy` 不带 `--var`，不会注入仓库 Variables。
 
 配置位置：
 
-- **Cloudflare Workers**：`wrangler.toml` 的 `[vars]`，或在 Workers 控制台「Settings → Variables」里改，热更新无需重新部署。
-- **EdgeOne Pages（Makers / `douyin-tool.edgeone.dev` 这类站点）**：控制台「项目设置 → 环境变量」里加 `SITE_CONFIG`（一个 JSON 字符串写完全部字段），或按需加单个 `SITE_NAME` / `SITE_URL` 等。Makers 运行时把这些变量挂到 `context.env` 与全局对象上，入口已同时从两处读取；改完**需要重新触发一次部署**（EO 的环境变量在函数实例冷启动时注入，不像 Workers 热更新）。注意 EO 边缘运行时不支持多行变量值，`SITE_CONFIG` 请压成一行 JSON。
+- **Cloudflare Workers**：仓库 Variables 的 `CF_SITE_CONFIG` / `CF_SITE_NAME` 等（`ci-deploy.yml` 与 `refresh-seeds.yml` 部署时转成 `--var` 传给 `wrangler deploy`），或在 Workers 控制台「Settings → Variables」里改。注意 `wrangler deploy` 不带 `--keep-vars` 时以本次部署的变量集合为准，控制台手改的旧变量会被清理，以 GitHub Variables 为准。
+- **EdgeOne Pages（Makers / `douyin-tool.edgeone.dev` 这类站点）**：仓库 Variables 的 `EO_SITE_CONFIG` / `EO_SITE_NAME` 等（workflow 同步到 EdgeOne 项目 `production` 环境），或在控制台「项目设置 → 环境变量」里加 `SITE_CONFIG`（一个 JSON 字符串写完全部字段）或单个 `SITE_NAME` / `SITE_URL` 等。Makers 运行时把这些变量挂到 `context.env` 与全局对象上，入口已同时从两处读取；改完**需要重新触发一次部署**（EO 的环境变量在函数实例冷启动时注入）。注意 EO 边缘运行时不支持多行变量值，`SITE_CONFIG` 请压成一行 JSON。
 - **EdgeOne 站点国内版（腾讯云边缘函数）**：控制台「边缘函数 → 变量」或环境变量注入点，变量以全局对象形式出现在边缘函数运行时，入口通过 `globalThis` 读取。
 - **本地**：直接设 shell 环境变量后跑 `npm run dev-cf`。
 
-前端标题、meta、canonical、og、上游项目链接、域名都由这一套变量驱动；改变量后刷新页面即可看到新品牌，无需清缓存（注入响应带 `cache-control: no-store`）。前端拿不到 `/api/site-config` 时保留 `public/index.html` 里的静态默认值。
+### Cloudflare 与 EdgeOne 变量分开配置
+
+两个平台同时部署时，GitHub 仓库级 Variables 是共用的，但站点域名、站点名等可能不同（Cloudflare Workers 与 EdgeOne 访问地址不同）。用平台前缀分开：
+
+- Cloudflare 侧读 `CF_` 前缀变量：访问地址 `CF_DEPLOY_URL`（健康检查 / IndexNow 目标，回退 `DEPLOY_URL`）、IndexNow Key `CF_INDEXNOW_KEY`（回退 `INDEXNOW_KEY`），以及整套 `CF_SITE_CONFIG` 与 14 个 `CF_*` 站点单变量（`CF_SITE_NAME` / `CF_BRAND_NAME` / `CF_SITE_URL` …，各回退同名裸变量，共 15 项站点 env）。`ci-deploy.yml` 与 `refresh-seeds.yml` 把非空值转成 `wrangler deploy --var NAME:VALUE` 传回原变量名，Worker 运行时仍只认 `SITE_CONFIG` / `SITE_NAME` 等原名。
+- EdgeOne 侧读 `EO_` 前缀变量：整套 `EO_SITE_CONFIG` 与 14 个 `EO_*` 站点单变量（`EO_SITE_NAME` / `EO_BRAND_NAME` / `EO_SITE_URL` …，各回退同名裸变量，共 15 项站点 env）；`deploy-eo.yml` 与 `refresh-seeds.yml` 把它们 `edgeone makers env set` 到 EdgeOne 项目 `production` 环境，写入时仍用 `SITE_CONFIG` / `SITE_NAME` 等原名。两平台的整套 JSON（`CF_SITE_CONFIG` / `EO_SITE_CONFIG`）字段相同，但 `siteUrl` 及 `ogImage` / `logoUrl` 这类绝对地址要按各自访问地址分别填写。
+- 裸变量（不带平台前缀）是两平台共用的兜底值：`SITE_CONFIG` / `SITE_NAME` / `DEPLOY_URL` 等在对应带前缀变量未设时生效；两个平台要不同配置时必须建带前缀的变量。
+
+前端标题、meta、canonical、og、上游项目链接、域名都由这一套变量驱动；变量生效后刷新页面即可看到新品牌，无需清缓存（注入响应带 `cache-control: no-store`）。前端拿不到 `/api/site-config` 时保留 `public/index.html` 里的静态默认值。
 
 **静态托管场景（EdgeOne Pages / 纯静态 CDN）**：`index.html` 由平台直出、不经过边缘函数注入，浏览器侧会在加载时请求 `/api/site-config`，由 `public/site-config-client.js` 把 14 个变量应用到标题、meta、canonical、og、JSON-LD、favicon / 图标 / manifest 链接、品牌文本、页脚与仓库链接（`applySiteConfigToDocument`，用 `textContent` / `setAttribute` 写入）。这只影响浏览器渲染后的页面；SEO 爬虫抓到的 HTML 仍是静态默认值，需要爬虫可见时请走带边缘函数注入的部署方式（Cloudflare Workers / EdgeOne 站点国内版）。
+
+### 仓库 Secrets 与 Variables 一览
+
+在仓库 **Settings → Secrets and variables → Actions** 配置。所有密钥只放在 GitHub Secrets，不写入仓库、不进构建产物、不出现在日志；`src/seeds.js` 是匿名游客 Cookie，不含账号密码。
+
+#### Secrets（两平台共用）
+
+| 名称 | 用途 |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | Workers Scripts / Routes / DNS 编辑权限 |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 账户 ID |
+| `EDGEONE_PAGES_API_TOKEN` | EdgeOne Makers API Token（link / env set / deploy） |
+| `DNSHE_API_KEY` | DNSHE 域名列表与续期 |
+| `DNSHE_API_SECRET` | DNSHE 域名列表与续期 |
+
+#### Cloudflare Variables（`CF_*`，各自回退同名裸变量）
+
+| 名称 | 用途 |
+| --- | --- |
+| `CF_DEPLOY_URL` | Cloudflare Workers 访问地址，回退 `DEPLOY_URL`，再默认 `https://tool.example.com` |
+| `CF_INDEXNOW_KEY` | Cloudflare 侧 IndexNow Key，回退 `INDEXNOW_KEY`，默认 `indexnowkey0001` |
+| `CF_SITE_CONFIG` | Cloudflare 侧站点配置一行 JSON，回退 `SITE_CONFIG`；与单变量同时存在时单变量优先 |
+| `CF_SITE_NAME` / `CF_BRAND_NAME` / `CF_BRAND_EN` / `CF_SITE_URL` / `CF_SITE_DESCRIPTION` / `CF_SITE_KEYWORDS` / `CF_SITE_AUTHOR` / `CF_UPSTREAM_REPO_URL` / `CF_OG_IMAGE` / `CF_FAVICON_URL` / `CF_APPLE_TOUCH_ICON` / `CF_MANIFEST_URL` / `CF_LOGO_URL` / `CF_SHORT_NAME` | Cloudflare 侧 14 个站点配置单变量，各自回退同名裸变量（见 `src/site-config.js`） |
+
+#### EdgeOne Variables（`EO_*`，各自回退同名裸变量）
+
+| 名称 | 用途 |
+| --- | --- |
+| `EDGEONE_PROJECT` | EdgeOne 项目名，默认 `douyin-tool` |
+| `EDGEONE_AREA` | 加速区域，默认 `overseas`（可选 `global` / `chinese-mainland`） |
+| `EDGEONE_LINK_MODE` | `link` 模式，默认 `auto`（项目不存在时自动新建 upload 项目；可设 `link_existing` 强制只连已有项目） |
+| `EO_SITE_CONFIG` | EdgeOne 侧站点配置一行 JSON，回退 `SITE_CONFIG`；与单变量同时存在时单变量优先 |
+| `EO_SITE_NAME` / `EO_BRAND_NAME` / `EO_BRAND_EN` / `EO_SITE_URL` / `EO_SITE_DESCRIPTION` / `EO_SITE_KEYWORDS` / `EO_SITE_AUTHOR` / `EO_UPSTREAM_REPO_URL` / `EO_OG_IMAGE` / `EO_FAVICON_URL` / `EO_APPLE_TOUCH_ICON` / `EO_MANIFEST_URL` / `EO_LOGO_URL` / `EO_SHORT_NAME` | EdgeOne 侧 14 个站点配置单变量，各自回退同名裸变量（见 `src/site-config.js`） |
+
+#### 裸变量兜底（两平台共用）
+
+| 名称 | 用途 |
+| --- | --- |
+| `DEPLOY_URL` | `CF_DEPLOY_URL` 未设时使用 |
+| `INDEXNOW_KEY` | `CF_INDEXNOW_KEY` 未设时使用 |
+| `SITE_CONFIG` | `CF_SITE_CONFIG` / `EO_SITE_CONFIG` 未设时使用 |
+| `SITE_NAME` / `BRAND_NAME` / `BRAND_EN` / `SITE_URL` / `SITE_DESCRIPTION` / `SITE_KEYWORDS` / `SITE_AUTHOR` / `UPSTREAM_REPO_URL` / `OG_IMAGE` / `FAVICON_URL` / `APPLE_TOUCH_ICON` / `MANIFEST_URL` / `LOGO_URL` / `SHORT_NAME` | 裸变量兜底：带前缀变量未设时使用 |
+
+站点变量流转：`deploy-eo.yml` 与 `refresh-seeds.yml` 每次部署时把 `EO_*`（回退裸名）的非空值同步到 EdgeOne 项目 `production` 环境；`ci-deploy.yml` 与 `refresh-seeds.yml` 把 `CF_*`（回退裸名）的非空值转成 `--var` 传给 `wrangler deploy`。
 
 ## 部署到 Cloudflare Workers
 
@@ -299,6 +353,8 @@ npm run deploy         # 等价 npx wrangler deploy，npm run deploy-cf 同义
 ```
 
 Cloudflare Workers 没有单独的构建步骤：`wrangler deploy` 一次完成打包与上传——打包 `src/index.js` 及其依赖，同时上传 `./public` 作为静态资源（`[assets]` 绑定 `ASSETS`，`run_worker_first = true` 保证请求先经过 Worker）。
+
+手动跑 `npm run deploy` 只在命令行显式写 `--var NAME:VALUE` 才会带变量，不会读 GitHub 仓库 Variables。要走仓库 Variables 里的 `CF_SITE_CONFIG` / `CF_SITE_NAME` 等，用 CI 部署（见下面「GitHub Actions 自动部署（Cloudflare）」），或手动把同一组 `--var` 补在命令后（结构见该节第 5 步）。
 
 `wrangler.toml` 已配置：
 
@@ -317,16 +373,37 @@ npx wrangler delete --config wrangler.preview.toml  # 用完即删
 
 自定义域 `tool.example.com` 需要已在同一个 Cloudflare 账户中激活。首次部署会自动创建 DNS 记录并签发证书。
 
-### GitHub Actions 自动部署
+### GitHub Actions 自动部署（Cloudflare）
 
-`.github/workflows/ci-deploy.yml` 在推送到 `main` 时运行：
+#### Cloudflare 首次配置（GitHub 侧，一次性）
+
+1. 在仓库 **Secrets** 新建 `CLOUDFLARE_API_TOKEN`（Workers Scripts / Routes / DNS 编辑权限）与 `CLOUDFLARE_ACCOUNT_ID`。
+2. 在 **Variables** 新建 `CF_SITE_CONFIG`，粘贴上面「一行版实例」的一行 JSON，并把里面的 `siteUrl`（含 `ogImage` / `logoUrl`）换成 Cloudflare Workers 的地址，例如 `https://tool.example.com`；需要覆盖个别字段时再按需新建 `CF_SITE_NAME` 等单变量（单变量优先）。
+3. 在 **Variables** 新建 `CF_DEPLOY_URL`（Cloudflare 访问地址，健康检查 / IndexNow 目标）与 `CF_INDEXNOW_KEY`（IndexNow Key，可省）。
+4. 两平台仅共用裸变量时才建 `SITE_CONFIG` / `SITE_NAME` 等裸变量；两平台配置不同时一律用 `CF_` / `EO_` 前缀。
+
+用 `gh` CLI 一次配完（`CF_SITE_CONFIG` 的一行 JSON 照抄「一行版实例」，只改 `siteUrl` 等地址）：
+
+```bash
+gh secret set CLOUDFLARE_API_TOKEN -R <owner>/<repo> --body "<token>"
+gh secret set CLOUDFLARE_ACCOUNT_ID -R <owner>/<repo> --body "<account-id>"
+gh variable set CF_SITE_CONFIG -R <owner>/<repo> --body '<一行 JSON，siteUrl 换成 Cloudflare 地址>'
+gh variable set CF_DEPLOY_URL -R <owner>/<repo> --body "https://tool.example.com"
+gh variable set CF_INDEXNOW_KEY -R <owner>/<repo> --body "indexnowkey0001"
+```
+
+仓库 Secrets 与 Variables 的完整清单见上文「仓库 Secrets 与 Variables 一览」。
+
+#### Cloudflare 部署步骤（每次改动后）
+
+`.github/workflows/ci-deploy.yml` 在推送到 `main` 时运行（也可在 **Actions → CI & deploy → Run workflow** 手动触发）：
 
 1. `npm ci`；
 2. `npm run check`（lint + 单测）；
 3. 启动本地 `wrangler dev`；
 4. 跑 28 项端到端测试；
-5. 测试通过后 `npm run deploy`（即 `npx wrangler deploy`）到生产；
-6. 调用 IndexNow 提交首页 URL。
+5. 测试通过后把仓库 Variables 里的 `CF_SITE_CONFIG`（回退 `SITE_CONFIG`）与 14 个 `CF_*` 站点单变量（回退裸名）的非空值组装成 `--var NAME:VALUE` 参数，执行 `npm run deploy -- "${args[@]}"`（即 `npx wrangler deploy --var …`）到生产；
+6. 配了 `CF_INDEXNOW_KEY`（回退 `INDEXNOW_KEY`）时用 `CF_DEPLOY_URL`（回退 `DEPLOY_URL`，再默认 `https://tool.example.com`）调用 IndexNow 提交首页 URL。
 
 任一步失败都不会触发部署。
 
@@ -334,26 +411,6 @@ npx wrangler delete --config wrangler.preview.toml  # 用完即删
 `test` 仍照常跑 lint、单测与端到端测试，但 `deploy` 里的「Deploy to Cloudflare Workers」和
 「Submit URL to IndexNow」两步会被跳过并打 `::notice::`，workflow 以成功结束，不会因为
 `wrangler deploy` 拿不到凭据而失败。`refresh-seeds.yml` 的 CF / EdgeOne 部署步骤同理，种子仍会提交到仓库。
-
-需要在仓库 **Settings → Secrets and variables → Actions** 配置：
-
-| 名称 | 类型 | 用途 |
-| --- | --- | --- |
-| `CLOUDFLARE_API_TOKEN` | Secret | Workers Scripts / Routes / DNS 编辑权限 |
-| `CLOUDFLARE_ACCOUNT_ID` | Secret | Cloudflare 账户 ID |
-| `EDGEONE_PAGES_API_TOKEN` | Secret | EdgeOne Makers API Token（link / env set / deploy） |
-| `DNSHE_API_KEY` | Secret | DNSHE 域名列表与续期 |
-| `DNSHE_API_SECRET` | Secret | DNSHE 域名列表与续期 |
-| `DEPLOY_URL` | Variable | 默认 `https://tool.example.com` |
-| `INDEXNOW_KEY` | Variable | 默认 `indexnowkey0001` |
-| `EDGEONE_PROJECT` | Variable | EdgeOne 项目名，默认 `douyin-tool` |
-| `EDGEONE_AREA` | Variable | 加速区域，默认 `overseas`（可选 `global` / `chinese-mainland`） |
-| `EDGEONE_LINK_MODE` | Variable | `link` 模式，默认 `auto`（项目不存在时自动新建 upload 项目；可设 `link_existing` 强制只连已有项目） |
-| `SITE_CONFIG` | Variable | 站点配置一行 JSON；与单变量同时存在时单变量优先 |
-| `SITE_NAME` / `BRAND_NAME` / `BRAND_EN` / `SITE_URL` / `SITE_DESCRIPTION` / `SITE_KEYWORDS` / `SITE_AUTHOR` / `UPSTREAM_REPO_URL` / `OG_IMAGE` / `FAVICON_URL` / `APPLE_TOUCH_ICON` / `MANIFEST_URL` / `LOGO_URL` / `SHORT_NAME` | Variable | 14 个站点配置单变量（见 `src/site-config.js`） |
-
-> 所有密钥只放在 GitHub Secrets，不写入仓库、不进构建产物、不出现在日志。`src/seeds.js` 是匿名游客 Cookie，不含账号密码。
-> 站点变量留在仓库 Variables 里，`deploy-eo.yml` 与 `refresh-seeds.yml` 每次部署时把非空值同步到 EdgeOne 项目 `production` 环境。
 
 ## 部署到 EdgeOne
 
@@ -367,19 +424,32 @@ npx wrangler delete --config wrangler.preview.toml  # 用完即删
 
 三套入口都用 `caches.open('douyin-tool')` 作为缓存命名空间（同源实例内互相隔离于默认站点缓存），IP 来源分别是 `cf-connecting-ip` / `request.eo.clientIp` / `request.eo.clientIp`。
 
-### EdgeOne Makers（国际版）
-
-`edgeone.json` 已声明输出目录与全部安全响应头（CSP / HSTS / nosniff / frame-ancestors 等），lint 会校验这些关键指令没有被改动。
+### 手动部署
 
 ```bash
-# 1. 构建：把 public 与 edge-functions/ 编译进 .edgeone/
+# token 来自 EdgeOne 控制台 API Token
+export EDGEONE_PAGES_API_TOKEN=<token>
+
+# 1. link 项目（项目不存在且 --mode auto 时会自动新建）
+npx edgeone makers link -t "$EDGEONE_PAGES_API_TOKEN" -n douyin-tool -a overseas --mode auto --skip-env-sync --json
+
+# 2. 写运行时环境变量（运行时名；仓库 Variables 里用 EO_ 前缀）
+npx edgeone makers env set SITE_NAME "示例工具站" -e production -t "$EDGEONE_PAGES_API_TOKEN"
+npx edgeone makers env set SITE_CONFIG '<一行 JSON，siteUrl 换成 EdgeOne 地址>' -e production -t "$EDGEONE_PAGES_API_TOKEN"
+
+# 3. 构建：把 public 与 edge-functions/ 编译进 .edgeone/
 npm run build-eo          # 等价 edgeone makers build
 
-# 2. 部署：上传 .edgeone/（token 来自 EdgeOne 控制台 API Token）
-npm run deploy-eo         # 等价 edgeone makers deploy ./ -n douyin-tool -e production
+# 4. 部署：上传 .edgeone/
+npm run deploy-eo -- -a overseas   # 等价 edgeone makers deploy ./ -n douyin-tool -e production
 # -a global | overseas | chinese-mainland 选择加速区域，国际版站点用 overseas
-# 先 export EDGEONE_PAGES_API_TOKEN=<token> 或用 -t <token>
 ```
+
+国内版站点不用 CLI，直接在控制台「边缘函数」里贴入口文件（见下「EdgeOne 站点边缘函数（国内版）」）。
+
+### EdgeOne Makers（国际版）
+
+`edgeone.json` 已声明输出目录与全部安全响应头（CSP / HSTS / nosniff / frame-ancestors 等），lint 会校验这些关键指令没有被改动。构建与部署命令见上文「手动部署」。
 
 `edgeone makers deploy <目录>` 传了目录参数就会跳过自动构建、直接上传该目录内容。
 必须传 `./`（或 `.edgeone`）而不是 `./public`，否则只会上传静态文件，
@@ -399,59 +469,48 @@ Makers 的路由文件名大小写敏感，`edge-functions/api/[[default]].js` �
 - 在「边缘函数」里新建函数，粘贴 / 打包 `edgeone-site/index.js` 及其依赖的 `src/`；
 - 绑定触发规则要让**所有页面路径**经过该函数（至少 `/`、`*.html`、`/llms.txt`、`/robots.txt`、`/sitemap.xml`、`/site.webmanifest`），不能只绑 `/api/*`。入口对 `/api/*` 走共享管线，其余路径 `fetch(request)` 回源后再注入运行时配置；只绑 `/api/*` 会让静态页面拿不到动态品牌。
 - `edge-functions/` 目录只给 Makers 用，国内版站点不要把它当作入口。
-- 运行时变量在控制台「边缘函数 → 变量 / 环境变量」里设置，入口从 `globalThis.env` / `globalThis.__SITE_CONFIG_ENV__` 读取，改完下一个请求生效。`SITE_CONFIG` 同样可用（一行 JSON）。
+- 运行时变量在控制台「边缘函数 → 变量 / 环境变量」里设置，入口从 `globalThis.env` / `globalThis.__SITE_CONFIG_ENV__` 读取；变量在实例冷启动时注入，改完重新部署一次（或等实例重建）后生效。`SITE_CONFIG` 同样可用（一行 JSON）。
 
-**EdgeOne 运行时兼容性（2026-12 实测）**：EO 边缘函数运行时与 Cloudflare Workers 有两处差异，代码已适配——① `request.body` 流可能被锁定或立即关闭，`readLimitedText()` 探测失败时自动回退 `request.text()`；② `AbortSignal.timeout()` 未实现，所有上游 fetch 用 `timeoutSignal()`（AbortController + setTimeout）代替。使用低于此修复版本的部署产物时，`POST /api/parse` 会返回 400、抖音解析返回 502，重新 `npm run build-eo` + 部署即可。
+#### EdgeOne 运行时兼容性（2026-12 实测）
 
-### GitHub Actions 自动部署
+EO 边缘函数运行时与 Cloudflare Workers 有两处差异，代码已适配——① `request.body` 流可能被锁定或立即关闭，`readLimitedText()` 探测失败时自动回退 `request.text()`；② `AbortSignal.timeout()` 未实现，所有上游 fetch 用 `timeoutSignal()`（AbortController + setTimeout）代替。使用低于此修复版本的部署产物时，`POST /api/parse` 会返回 400、抖音解析返回 502，重新 `npm run build-eo` + 部署即可。
 
-变量不用去 EdgeOne 控制台手填，留在 GitHub 仓库 Variables 里即可；`deploy-eo.yml` 与 `refresh-seeds.yml` 每次部署时把非空值同步到 EdgeOne 项目 `production` 环境。
+### GitHub Actions 自动部署（EdgeOne）
 
-**首次配置（GitHub 侧，一次性）**
+变量不用去 EdgeOne 控制台手填，留在 GitHub 仓库 Variables 里即可（用 `EO_` 前缀与 Cloudflare 侧分开，见「Cloudflare 与 EdgeOne 变量分开配置」）；`deploy-eo.yml` 与 `refresh-seeds.yml` 每次部署时把 `EO_*`（回退裸名）非空值同步到 EdgeOne 项目 `production` 环境。
+
+#### EdgeOne 首次配置（GitHub 侧，一次性）
 
 1. 在仓库 **Settings → Secrets and variables → Actions → Secrets** 新建 `EDGEONE_PAGES_API_TOKEN`，值为 EdgeOne 控制台生成的 API Token。
 2. 在 **Variables** 新建 `EDGEONE_PROJECT`（默认 `douyin-tool`）、`EDGEONE_AREA`（默认 `overseas`）、`EDGEONE_LINK_MODE`（默认 `auto`），需要改默认值时才建。
-3. 在 **Variables** 新建 `SITE_CONFIG`，粘贴上面「EdgeOne 一行版实例」的一行 JSON；需要覆盖个别字段时再按需新建 `SITE_NAME` 等单变量（单变量优先）。
+3. 在 **Variables** 新建 `EO_SITE_CONFIG`，粘贴上面「一行版实例」的一行 JSON，并把里面的 `siteUrl`（含 `ogImage` / `logoUrl`）换成 EdgeOne 站点地址；需要覆盖个别字段时再按需新建 `EO_SITE_NAME` 等单变量（单变量优先）。两平台仅共用裸变量时才建 `SITE_CONFIG` / `SITE_NAME`。
 
-用 `gh` CLI 一次配完：
+用 `gh` CLI 一次配完（`EO_SITE_CONFIG` 照抄「一行版实例」，只把 `siteUrl` 等地址换成 EdgeOne 站点地址）：
 
 ```bash
 gh secret set EDGEONE_PAGES_API_TOKEN -R <owner>/<repo> --body "<token>"
 gh variable set EDGEONE_PROJECT -R <owner>/<repo> --body "douyin-tool"
 gh variable set EDGEONE_AREA -R <owner>/<repo> --body "overseas"
 gh variable set EDGEONE_LINK_MODE -R <owner>/<repo> --body "auto"
-gh variable set SITE_CONFIG -R <owner>/<repo> --body '{"siteName":"示例工具站","brandName":"示例工具站","brandEn":"Demo Tools","siteUrl":"https://tool.example.com","description":"示例工具站（tool.example.com）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,示例工具站","author":"示例工具站","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","ogImage":"https://tool.example.com/og-cover.png","faviconUrl":"/favicon.svg","appleTouchIcon":"/favicon.svg","manifestUrl":"/site.webmanifest","logoUrl":"https://tool.example.com/favicon.svg","shortName":"示例"}'
+gh variable set EO_SITE_CONFIG -R <owner>/<repo> --body '{"siteName":"示例工具站","brandName":"示例工具站","brandEn":"Demo Tools","siteUrl":"https://tool.example.com","description":"示例工具站（tool.example.com）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,示例工具站","author":"示例工具站","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","ogImage":"https://tool.example.com/og-cover.png","faviconUrl":"/favicon.svg","appleTouchIcon":"/favicon.svg","manifestUrl":"/site.webmanifest","logoUrl":"https://tool.example.com/favicon.svg","shortName":"示例"}'
 ```
 
-**部署步骤（每次改动后）**
+#### EdgeOne 部署步骤（每次改动后）
 
-1. `git push origin main`，或到 **Actions → Deploy to EdgeOne → Run workflow** 手动触发；每周的 **Actions → Refresh guest seeds & deploy → Run workflow** 刷新完 `src/seeds.js` 并有变化时也会自动走同一套部署；
-2. workflow 依次执行 `npm ci` → link 项目 → 把 Variables 非空值 `env set` 到生产 → `npm run build-eo` → `deploy ./`；
-3. 看 workflow 日志确认 `Link EdgeOne project`、`Sync site variables to EdgeOne`、`Deploy to EdgeOne Makers` 三步成功（未配 token 时这些步骤被跳过并打 notice，workflow 仍成功结束）；
-4. 改完变量同样跑一次部署（或等下一次 push），EO 变量在冷启动时注入，才会生效。
+`deploy-eo.yml` 在推送到 `main` 或手动触发时运行（与 `CI & deploy` 并行、互不等待）；每周的 **Refresh guest seeds & deploy** 刷新完 `src/seeds.js` 并有变化时也会自动走同一套部署。
 
-`.github/workflows/deploy-eo.yml` 在推送到 `main` 或手动触发时运行（与 `CI & deploy` 并行、互不等待）：
-
-1. `npm ci`；
-2. 检查 `secrets.EDGEONE_PAGES_API_TOKEN`，未配置时后续步骤全部跳过并打 `::notice::`；
-3. `edgeone makers link -n <项目> -a <区域> --mode auto --skip-env-sync --json` 写入 `.edgeone/project.json`；
-4. 把仓库 Variables 里的 `SITE_CONFIG` 与 14 个站点单变量逐个 `edgeone makers env set` 到 EdgeOne 项目的 `production` 环境（空值跳过）；
-5. `npm run build-eo` 生成 `.edgeone/`；
-6. `edgeone makers deploy ./ -n <项目> -e production -a <区域> --json --skip-ai-gateway-sync` 上传。
+1. `git push origin main`，或到 **Actions → Deploy to EdgeOne → Run workflow** 手动触发；
+2. `npm ci`；
+3. `Check EdgeOne credentials` 检查 `secrets.EDGEONE_PAGES_API_TOKEN`，未配置时后续步骤全部跳过并打 `::notice::`，workflow 仍成功结束；
+4. `Link EdgeOne project` 执行 `edgeone makers link -n <项目> -a <区域> --mode auto --skip-env-sync --json` 写入 `.edgeone/project.json`（3 次重试）；
+5. `Sync site variables to EdgeOne` 把仓库 Variables 里的 `EO_SITE_CONFIG`（回退 `SITE_CONFIG`）与 14 个 `EO_*` 站点单变量（回退裸名）逐个 `edgeone makers env set` 到 EdgeOne 项目的 `production` 环境（空值跳过）；
+6. `Build EdgeOne output` 执行 `npm run build-eo` 生成 `.edgeone/`；
+7. `Deploy to EdgeOne Makers` 执行 `edgeone makers deploy ./ -n <项目> -e production -a <区域> --json --skip-ai-gateway-sync` 上传；
+8. 看 workflow 日志确认第 4–7 步成功；改完变量同样跑一次部署（或等下一次 push），EO 变量在冷启动时注入，才会生效。
 
 `auto` 模式在项目不存在时会自动新建 upload 项目（对应报错 `PROJECT_NOT_FOUND`）；如果不想让 CI 新建，
 把 `vars.EDGEONE_LINK_MODE` 改成 `link_existing`，并先在 EdgeOne 控制台创建同名项目，或把
 `vars.EDGEONE_PROJECT` 设为控制台里已有的项目名。`create_upload` 在项目已存在时会报 `PROJECT_ALREADY_EXISTS`。
-EdgeOne 环境变量在部署冷启动时注入，改完变量要重新跑一次部署才会生效。
-
-```bash
-# 手动部署（token 来自 EdgeOne 控制台 API Token）
-export EDGEONE_PAGES_API_TOKEN=<token>
-npx edgeone makers link -t "$EDGEONE_PAGES_API_TOKEN" -n douyin-tool -a overseas --mode auto --skip-env-sync --json
-npx edgeone makers env set SITE_NAME "示例工具站" -e production -t "$EDGEONE_PAGES_API_TOKEN"   # 按需逐个设置
-npm run build-eo
-npm run deploy-eo -- -a overseas
-```
 
 EdgeOne Pages 控制台也支持连接 GitHub 自动部署（官方说明：<https://edgeone.ai/products/pages>，
 快速上手 <https://edgeone.ai/document/54208>），当前仓库采用上面的 Actions 方式；如果改用控制台连接，
@@ -462,7 +521,7 @@ Node 版本 22，站点变量在控制台「环境变量」里设置。
 
 ### 线上健康检查
 
-`.github/workflows/health-check.yml` 每 6 小时运行一次，也可以手动触发。检查失败会创建或更新 Issue「API 健康检查失败｜示例工具站」，恢复后自动评论并关闭；每次上传 `health-report.md` Artifact。
+`.github/workflows/health-check.yml` 每 6 小时运行一次，也可以手动触发。检查目标取 `CF_DEPLOY_URL`（回退 `DEPLOY_URL`，默认 `https://tool.example.com`），Issue 标题里的站名取 `CF_SITE_NAME`（回退 `SITE_NAME`）。检查失败会创建或更新 Issue「API 健康检查失败｜示例工具站」，恢复后自动评论并关闭；每次上传 `health-report.md` Artifact。
 
 ### 游客 Cookie 刷新
 
@@ -508,12 +567,6 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 | `Deploy to EdgeOne` | ⏳ 待实测 | 未配置 `EDGEONE_PAGES_API_TOKEN` 时仅跳过并成功；配置后验证 link / env set / build / deploy |
 
 > 域名真正续期要等到 2027-06 窗口打开后才能实测；当前脚本走的是「未到窗口」分支，已确认不会误报失败。
-
-### 已知限制：Cloudflare 托管 robots.txt
-
-生产 `robots.txt` 由 Cloudflare 边缘自动前置一段 `# BEGIN Cloudflare Managed content`，其中对 `Baiduspider`、`GPTBot`、`ClaudeBot`、`Google-Extended` 等配置了 `Disallow: /`。源站 `public/robots.txt` 的 `Allow` 与 `Sitemap` 虽然保留在文件末尾，但会被这段托管规则覆盖。
-
-当前 API Token 没有 Bot Management 权限，无法通过 API 关闭。需要在 Cloudflare Dashboard 的 **AI Crawl Control / AI Crawler and Agent access policies** 中关闭托管 robots，或允许百度与生成式搜索爬虫；否则百度与多数 AI 搜索引擎无法抓取本站。此为唯一未闭环的 SEO/GEO 项。
 
 ## API
 
@@ -573,4 +626,5 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 - 页面通过 `_headers` 下发 CSP（`script-src 'self'`）；主题初始化在独立 `theme.js`，不要把内联 `<script>` 写回 `index.html`。
 - 接口限流是单实例内存计数，多实例下实际额度会高于 150 次/分钟；它只用于抑制脚本突发。
 - 线上健康检查依赖抖音远端和测试作品 / 直播间；作品被删除或房间下播属于预期变化，可用 Variables 覆盖 `HEALTH_VIDEO`、`HEALTH_IMAGE`、`HEALTH_USER`、`HEALTH_LIVE_RID`。
+- **Cloudflare 托管 robots.txt**：生产 `robots.txt` 由 Cloudflare 边缘自动前置一段 `# BEGIN Cloudflare Managed content`，其中对 `Baiduspider`、`GPTBot`、`ClaudeBot`、`Google-Extended` 等配置了 `Disallow: /`。源站 `public/robots.txt` 的 `Allow` 与 `Sitemap` 虽然保留在文件末尾，但会被这段托管规则覆盖。当前 API Token 没有 Bot Management 权限，无法通过 API 关闭，需要在 Cloudflare Dashboard 的 **AI Crawl Control / AI Crawler and Agent access policies** 中关闭托管 robots，或允许百度与生成式搜索爬虫；否则百度与多数 AI 搜索引擎无法抓取本站。此为唯一未闭环的 SEO/GEO 项。
 - 本项目仅供个人学习、内容备份与研究，请尊重创作者版权与抖音服务条款，不要用于批量抓取、商业分发或绕过平台限制。
