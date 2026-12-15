@@ -114,7 +114,7 @@ douyin-tool/
 │  ├─ ci-deploy.yml       # 本地 Worker 测试 + 部署 + IndexNow
 │  ├─ deploy-eo.yml       # EdgeOne Makers 自动部署并注入站点变量
 │  ├─ health-check.yml    # 每 6 小时线上健康检查
-│  ├─ refresh-seeds.yml   # 每周刷新游客 Cookie
+│  ├─ refresh-seeds.yml   # 每周刷新游客 Cookie，并部署 CF / EdgeOne
 │  └─ domain-renew.yml    # 每周检查 tool.example.com 续期窗口
 ├─ edge-functions/
 │  └─ api/[[default]].js  # EdgeOne Makers（国际版）边缘函数入口
@@ -333,7 +333,7 @@ npx wrangler delete --config wrangler.preview.toml  # 用完即删
 如果没有配置 Cloudflare 凭据（`CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` 任一为空），
 `test` 仍照常跑 lint、单测与端到端测试，但 `deploy` 里的「Deploy to Cloudflare Workers」和
 「Submit URL to IndexNow」两步会被跳过并打 `::notice::`，workflow 以成功结束，不会因为
-`wrangler deploy` 拿不到凭据而失败。`refresh-seeds.yml` 的部署步骤同理，种子仍会提交到仓库。
+`wrangler deploy` 拿不到凭据而失败。`refresh-seeds.yml` 的 CF / EdgeOne 部署步骤同理，种子仍会提交到仓库。
 
 需要在仓库 **Settings → Secrets and variables → Actions** 配置：
 
@@ -353,7 +353,7 @@ npx wrangler delete --config wrangler.preview.toml  # 用完即删
 | `SITE_NAME` / `BRAND_NAME` / `BRAND_EN` / `SITE_URL` / `SITE_DESCRIPTION` / `SITE_KEYWORDS` / `SITE_AUTHOR` / `UPSTREAM_REPO_URL` / `OG_IMAGE` / `FAVICON_URL` / `APPLE_TOUCH_ICON` / `MANIFEST_URL` / `LOGO_URL` / `SHORT_NAME` | Variable | 14 个站点配置单变量（见 `src/site-config.js`） |
 
 > 所有密钥只放在 GitHub Secrets，不写入仓库、不进构建产物、不出现在日志。`src/seeds.js` 是匿名游客 Cookie，不含账号密码。
-> 站点变量留在仓库 Variables 里，`deploy-eo.yml` 每次部署时把非空值同步到 EdgeOne 项目 `production` 环境。
+> 站点变量留在仓库 Variables 里，`deploy-eo.yml` 与 `refresh-seeds.yml` 每次部署时把非空值同步到 EdgeOne 项目 `production` 环境。
 
 ## 部署到 EdgeOne
 
@@ -405,7 +405,7 @@ Makers 的路由文件名大小写敏感，`edge-functions/api/[[default]].js` �
 
 ### GitHub Actions 自动部署
 
-变量不用去 EdgeOne 控制台手填，留在 GitHub 仓库 Variables 里即可；`deploy-eo.yml` 每次部署时把非空值同步到 EdgeOne 项目 `production` 环境。
+变量不用去 EdgeOne 控制台手填，留在 GitHub 仓库 Variables 里即可；`deploy-eo.yml` 与 `refresh-seeds.yml` 每次部署时把非空值同步到 EdgeOne 项目 `production` 环境。
 
 **首次配置（GitHub 侧，一次性）**
 
@@ -425,7 +425,7 @@ gh variable set SITE_CONFIG -R <owner>/<repo> --body '{"siteName":"示例工具�
 
 **部署步骤（每次改动后）**
 
-1. `git push origin main`，或到 **Actions → Deploy to EdgeOne → Run workflow** 手动触发；
+1. `git push origin main`，或到 **Actions → Deploy to EdgeOne → Run workflow** 手动触发；每周的 **Actions → Refresh guest seeds & deploy → Run workflow** 刷新完 `src/seeds.js` 并有变化时也会自动走同一套部署；
 2. workflow 依次执行 `npm ci` → link 项目 → 把 Variables 非空值 `env set` 到生产 → `npm run build-eo` → `deploy ./`；
 3. 看 workflow 日志确认 `Link EdgeOne project`、`Sync site variables to EdgeOne`、`Deploy to EdgeOne Makers` 三步成功（未配 token 时这些步骤被跳过并打 notice，workflow 仍成功结束）；
 4. 改完变量同样跑一次部署（或等下一次 push），EO 变量在冷启动时注入，才会生效。
@@ -465,11 +465,11 @@ Node 版本 22，站点变量在控制台「环境变量」里设置。
 
 ### 游客 Cookie 刷新
 
-`.github/workflows/refresh-seeds.yml` 每周一 04:00 UTC 运行：
+`.github/workflows/refresh-seeds.yml` 每周一 04:00 UTC 运行，也可以在 **Actions → Refresh guest seeds & deploy → Run workflow** 手动触发：
 
 1. Playwright 打开抖音公开页，提取 `ttwid`、`UIFID_TEMP`、`s_v_web_id`、`webid`；
 2. 最多重试 3 次，成功后写回 `src/seeds.js`；
-3. 有变化才提交并部署；失败时保留旧种子并开 Issue。
+3. 有变化才提交，并依次部署 Cloudflare（配了 CF 凭据时）与 EdgeOne（配了 `EDGEONE_PAGES_API_TOKEN` 时：link → 同步站点变量 → `build-eo` → `deploy ./`）；任一平台未配凭据时跳过该平台并打 `::notice::`，workflow 仍成功；失败时保留旧种子并开 Issue。
 
 ### DNSHE 免费域名自动续期
 
@@ -496,7 +496,7 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 
 ### 自动化实测记录（2026-12-14）
 
-四条既有 workflow 已手动触发跑通（`deploy-eo.yml` 尚未实测，需配置 `EDGEONE_PAGES_API_TOKEN` 后触发验证）：
+四条既有 workflow 已手动触发跑通（`deploy-eo.yml` 与 `refresh-seeds.yml` 的 EdgeOne 部署步骤尚未实测，需配置 `EDGEONE_PAGES_API_TOKEN` 后触发验证）：
 
 | Workflow | 结果 | 关键输出 |
 | --- | --- | --- |
