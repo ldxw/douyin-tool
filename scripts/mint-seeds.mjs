@@ -4,6 +4,8 @@
 import { chromium } from 'playwright';
 import { DEVICE } from '../src/seeds.js';
 import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { pickTopicVideoId, HOT_PAGE_SHELL_BYTES } from '../src/lib/douyin.js';
 
 const COUNT = Number(process.env.SEED_COUNT || 3);
 const OUT = new URL('../src/seeds.js', import.meta.url);
@@ -70,6 +72,54 @@ async function mintOne(browser, index) {
   }
 }
 
+
+// 铸出来的 ac 对必须当场验证：CI 的 IP 也可能被抖音挑战，铸到一对废凭证就
+// 覆盖掉线上还能用的那对，整个「热榜 → 作品」就哑了。所以只写验证通过的。
+async function pickHotSentenceId() {
+  try {
+    const res = await fetch('https://www.douyin.com/aweme/v1/web/hot/search/list/?device_platform=webapp&aid=6383&channel=channel_pc_web&detail_list=1', {
+      headers: { 'user-agent': UA, accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
+    });
+    const json = await res.json();
+    const first = (json?.data?.word_list || []).find((w) => w?.sentence_id);
+    return first ? String(first.sentence_id) : '';
+  } catch { return ''; }
+}
+
+async function verifyAc(ac) {
+  if (!ac?.nonce || !ac?.signature) return { ok: false, reason: '没抓到 __ac_nonce / __ac_signature' };
+  const sid = await pickHotSentenceId();
+  if (!sid) return { ok: false, reason: '取不到热点 id，无法验证' };
+  try {
+    const res = await fetch(`https://www.douyin.com/hot/${sid}`, {
+      headers: {
+        'user-agent': UA,
+        accept: 'text/html,application/xhtml+xml',
+        'accept-language': 'zh-CN,zh;q=0.9',
+        cookie: `__ac_nonce=${ac.nonce}; __ac_signature=${ac.signature}`,
+      },
+      signal: AbortSignal.timeout(20000),
+    });
+    const html = await res.text();
+    if (html.length < HOT_PAGE_SHELL_BYTES) return { ok: false, reason: `热点页只回了 ${html.length} 字节空壳` };
+    const id = pickTopicVideoId(html);
+    if (!id) return { ok: false, reason: '热点页没有作品 id' };
+    return { ok: true, reason: `${sid} → ${id}` };
+  } catch (err) {
+    return { ok: false, reason: err.message };
+  }
+}
+
+/** 读回上一次写进 seeds.js 的 ac 对，作为验证失败时的兜底。 */
+function readExistingHotAc() {
+  try {
+    const text = readFileSync(OUT, 'utf8');
+    const block = text.match(/export const HOT_AC = (\{[\s\S]*?\});/);
+    return block ? JSON.parse(block[1]) : null;
+  } catch { return null; }
+}
+
 const launchOptions = { headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] };
 if (process.env.PLAYWRIGHT_CHROMIUM_PATH) launchOptions.executablePath = process.env.PLAYWRIGHT_CHROMIUM_PATH;
 const browser = await chromium.launch(launchOptions);
@@ -90,6 +140,17 @@ try {
 if (!seeds.length) {
   console.error('No seeds minted. Douyin may be showing a challenge; try again later or run with a headed browser.');
   process.exit(1);
+}
+
+if (hotAc) {
+  const verdict = await verifyAc(hotAc);
+  if (verdict.ok) {
+    console.log(`HOT_AC verified: ${verdict.reason}`);
+  } else {
+    const previous = readExistingHotAc();
+    console.warn(`HOT_AC 验证失败（${verdict.reason}），保留现有凭证${previous?.signature ? '' : '（当前也没有可用的）'}`);
+    hotAc = previous?.signature ? previous : null;
+  }
 }
 
 const header = `// Guest cookie jars. Each was minted from a clean browser visit (no login).
