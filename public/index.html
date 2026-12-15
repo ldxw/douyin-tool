@@ -31,8 +31,8 @@
   <link rel="apple-touch-icon" href="/favicon.svg">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="preconnect" href="https://www.iesdouyin.com" crossorigin>
-  <script src="/theme.js?v=1.6.4"></script>
-  <link rel="stylesheet" href="/styles.css?v=1.6.4">
+  <script src="/theme.js?v=1.6.7"></script>
+  <link rel="stylesheet" href="/styles.css?v=1.6.7">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -308,17 +308,7 @@
   </footer>
 </main>
 
-<div id="download-progress" class="download-progress" hidden role="status" aria-live="polite">
-  <div class="dp-head"><span class="dp-name" id="dp-name">准备下载…</span><span class="dp-pct" id="dp-pct"></span></div>
-  <div class="dp-track"><div class="dp-bar" id="dp-bar"></div></div>
-  <div class="dp-foot">
-    <div class="dp-meta" id="dp-meta">连接平台 CDN…</div>
-    <div class="dp-actions">
-      <button class="dp-btn" id="dp-pause" type="button" hidden>暂停</button>
-      <button class="dp-btn dp-btn-ghost" id="dp-cancel" type="button" hidden>取消</button>
-    </div>
-  </div>
-</div>
+<div id="download-stack" class="dl-stack" hidden role="region" aria-live="polite" aria-label="下载进度"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <div id="modal" class="modal" hidden>
   <div class="modal-mask" data-close-modal></div>
@@ -328,6 +318,6 @@
   </div>
 </div>
 
-<script type="module" src="/app.js?v=1.6.4"></script>
+<script type="module" src="/app.js?v=1.6.7"></script>
 </body>
 </html>

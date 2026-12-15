@@ -693,40 +693,50 @@ svg { display: block; }
 .toast.err { background: rgba(190, 24, 58, .94); }
 .toast.ok { background: rgba(5, 122, 85, .94); }
 
-/* ============ download progress ============ */
-.download-progress {
-  position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom));
-  z-index: 310; width: min(430px, calc(100vw - 28px));
-  padding: 12px 14px 11px; border-radius: 14px;
-  background: color-mix(in srgb, var(--card) 94%, transparent);
+/* ============ download progress (multi-job stack) ============ */
+/* 多任务：每个下载一张小卡片，纵向堆叠，新任务在最下面。卡片本身点穿，
+   只有操作区接收事件，免得挡住底部播放器和页面。 */
+.dl-stack {
+  position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom));
+  z-index: 310; transform: translateX(-50%);
+  width: min(430px, calc(100vw - 24px));
+  max-height: 60vh; overflow: hidden;
+  display: flex; flex-direction: column; gap: 8px;
+  pointer-events: none;
+}
+.dl-stack[hidden] { display: none !important; }
+.dl-card {
+  padding: 10px 12px 9px; border-radius: 13px;
+  background: color-mix(in srgb, var(--card) 95%, transparent);
   border: 1px solid var(--line); box-shadow: var(--shadow-lg);
   backdrop-filter: blur(16px) saturate(140%);
   -webkit-backdrop-filter: blur(16px) saturate(140%);
-  transform: translate(-50%, 14px); opacity: 0; pointer-events: none;
-  transition: opacity .2s, transform .2s;
+  pointer-events: none;
+  animation: dl-in .22s ease-out;
+  transition: opacity .2s;
 }
-.download-progress[hidden] { display: none !important; }
-.download-progress.show { opacity: 1; transform: translate(-50%, 0); }
-/* 卡片本身保持"点穿"，只有按钮区接收事件：既不挡住底部播放器/页面，
-   又让 暂停 / 取消 真的能点（此前父级 pointer-events:none 会继承给按钮）。 */
-.download-progress.show .dp-actions { pointer-events: auto; }
-.dp-head { display: flex; align-items: center; gap: 12px; }
-.dp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 650; color: var(--text); }
-.dp-pct { flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--accent-text); font-weight: 700; }
-.dp-track { height: 5px; margin: 9px 0 7px; border-radius: 999px; overflow: hidden; background: var(--bg-soft); }
-.dp-bar { height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--accent), #ff8a5c); transition: width .18s ease-out; }
-.download-progress.indeterminate .dp-bar { width: 38%; animation: dp-slide 1.2s ease-in-out infinite; }
-@keyframes dp-slide { 0% { transform: translateX(-120%); } 100% { transform: translateX(360%); } }
-.dp-foot { display: flex; align-items: center; gap: 10px; min-height: 20px; }
-.dp-meta { flex: 1; min-width: 0; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.dp-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.dp-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--accent-text); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.dp-btn:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-.dp-btn-ghost { color: var(--muted); background: transparent; border: 1px solid var(--line); }
-.dp-btn-ghost:hover { color: var(--text); border-color: var(--line-strong); background: transparent; }
-.dp-btn[hidden] { display: none !important; }
-.download-progress.paused .dp-bar { opacity: .5; }
-.download-progress.paused .dp-pct { color: var(--muted); }
+@keyframes dl-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.dl-card .dl-actions { pointer-events: auto; }
+.dl-card.is-done { opacity: .92; }
+.dl-card.is-error .dl-meta { color: #be1a3a; }
+.dl-head { display: flex; align-items: center; gap: 10px; }
+.dl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 650; color: var(--text); }
+.dl-pct { flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--accent-text); font-weight: 700; }
+.dl-track { height: 5px; margin: 8px 0 6px; border-radius: 999px; overflow: hidden; background: var(--bg-soft); }
+.dl-bar { height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--accent), #ff8a5c); transition: width .18s ease-out; }
+.dl-card.is-indeterminate .dl-bar { width: 38% !important; animation: dl-slide 1.2s ease-in-out infinite; }
+@keyframes dl-slide { 0% { transform: translateX(-120%); } 100% { transform: translateX(360%); } }
+.dl-card.is-queued .dl-bar { opacity: .3; }
+.dl-card.is-paused .dl-bar { opacity: .5; }
+.dl-card.is-paused .dl-pct { color: var(--muted); }
+.dl-foot { display: flex; align-items: center; gap: 10px; min-height: 20px; }
+.dl-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dl-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.dl-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--accent-text); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.dl-btn:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.dl-btn-ghost { color: var(--muted); background: transparent; border: 1px solid var(--line); }
+.dl-btn-ghost:hover { color: var(--text); border-color: var(--line-strong); background: transparent; }
+.dl-btn[hidden] { display: none !important; }
 
 /* ============ footer ============ */
 .footer { margin: 54px 0 28px; padding-top: 18px; border-top: 1px solid var(--line); text-align: center; color: var(--muted); font-size: 12px; line-height: 1.7; }

@@ -237,223 +237,288 @@ function fmtBytes(n) {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
-let downloadProgressHideTimer = null;
-
-/* ------------------------------------------------------------------ */
-/* One active download job. The card's 暂停 / 取消 act on this object, */
-/* so the download loop stays a plain sequential reader.              */
-/* ------------------------------------------------------------------ */
-let dlJob = null;
-let dlBatchCanceled = false;
+/* ============================================================
+   Downloads: several jobs run at the same time, each with its own
+   card (name / bar / 暂停 / 取消). Up to DL_MAX_ACTIVE pull bytes in
+   parallel; the rest sit in the queue so one file can't starve the
+   others and the pipe stays reasonable.
+   ============================================================ */
+const DL_MAX_ACTIVE = 3;
 const DL_IDLE_ABORT = 30000;
+const dlJobs = [];
+let dlSeq = 0;
 
-function dlSyncControls() {
-  const panel = $('#download-progress');
-  if (!panel) return;
-  const job = dlJob;
-  panel.classList.toggle('paused', !!job?.paused);
-  const pause = $('#dp-pause');
-  const cancel = $('#dp-cancel');
-  if (pause) {
-    pause.hidden = !job || !job.canPause;
-    pause.textContent = job?.paused ? '继续' : '暂停';
+const dlStackEl = () => $('#download-stack');
+const dlActiveCount = () => dlJobs.filter((j) => j.status === 'active').length;
+
+function dlPump() {
+  for (const job of dlJobs) {
+    if (dlActiveCount() >= DL_MAX_ACTIVE) return;
+    if (job.status !== 'queued') continue;
+    job.status = 'active';
+    if (job.els) job.els.meta.textContent = '连接平台 CDN…';
+    dlSyncJobCard(job);
+    job.start?.();
   }
-  if (cancel) cancel.hidden = !job;
 }
 
-function dlTogglePause() {
-  const job = dlJob;
-  if (!job || !job.canPause || job.canceled) return;
+function dlCreateJob(name, { canPause = true, btn = null } = {}) {
+  const job = {
+    id: ++dlSeq, name, canPause, btn,
+    status: 'queued', received: 0, total: 0,
+    paused: false, canceled: false,
+    controller: new AbortController(), resume: null, els: null, start: null,
+  };
+  job.slot = new Promise((res) => { job.start = res; });
+  let idle = null;
+  job.armIdle = () => { clearTimeout(idle); idle = setTimeout(() => job.controller.abort(), DL_IDLE_ABORT); };
+  job.clearIdle = () => { clearTimeout(idle); idle = null; };
+
+  const stack = dlStackEl();
+  if (stack) {
+    const el = document.createElement('div');
+    el.className = 'dl-card';
+    el.dataset.job = String(job.id);
+    el.innerHTML = `
+      <div class="dl-head"><span class="dl-name"></span><span class="dl-pct"></span></div>
+      <div class="dl-track"><div class="dl-bar"></div></div>
+      <div class="dl-foot">
+        <span class="dl-meta">排队中…</span>
+        <span class="dl-actions">
+          <button class="dl-btn" type="button" data-dl-pause hidden>暂停</button>
+          <button class="dl-btn dl-btn-ghost" type="button" data-dl-cancel>取消</button>
+        </span>
+      </div>`;
+    job.els = {
+      root: el,
+      name: el.querySelector('.dl-name'),
+      pct: el.querySelector('.dl-pct'),
+      bar: el.querySelector('.dl-bar'),
+      meta: el.querySelector('.dl-meta'),
+      pause: el.querySelector('[data-dl-pause]'),
+      cancel: el.querySelector('[data-dl-cancel]'),
+    };
+    job.els.name.textContent = name;
+    job.els.pause.addEventListener('click', () => dlTogglePause(job));
+    job.els.cancel.addEventListener('click', () => dlCancelJob(job));
+    stack.hidden = false;
+    stack.appendChild(el);
+  }
+  dlJobs.push(job);
+  dlSyncJobCard(job);
+  dlPump();
+  return job;
+}
+
+function dlSyncJobCard(job) {
+  const el = job.els;
+  if (!el) return;
+  const queued = job.status === 'queued';
+  el.root.classList.toggle('is-queued', queued);
+  el.root.classList.toggle('is-paused', !!job.paused && !queued);
+  el.pause.hidden = queued || !job.canPause;
+  el.pause.textContent = job.paused ? '继续' : '暂停';
+  if (queued) el.meta.textContent = '排队中 · 前面还有任务在下载';
+}
+
+function dlTogglePause(job) {
+  if (!job || !job.canPause || job.canceled || job.status !== 'active') return;
   job.paused = !job.paused;
   if (job.paused) {
-    // A paused download must not trip the idle abort: the browser has stopped
+    // A paused download must not trip the idle abort: the browser stopped
     // asking for bytes, which looks exactly like a dead connection.
     job.clearIdle();
     const pct = job.total ? Math.round(job.received / job.total * 100) : null;
-    $('#dp-meta').textContent = `${pct === null ? '' : `${pct}% · `}${fmtBytes(job.received)} · 已暂停，点「继续」接着下`;
+    job.els.meta.textContent = `${pct === null ? '' : `${pct}% · `}${fmtBytes(job.received)} · 已暂停，点「继续」接着下`;
   } else {
-    downloadProgressSet(job.received, job.total);
+    dlProgress(job, job.received, job.total);
     job.armIdle();
-    if (job.resume) { const wake = job.resume; job.resume = null; wake(); }
+    const wake = job.resume;
+    job.resume = null;
+    wake?.();
   }
-  dlSyncControls();
+  dlSyncJobCard(job);
 }
 
-/** Stop the running job without touching the batch flag (used when a new one starts). */
-function dlAbortSilently() {
-  const job = dlJob;
-  if (!job) return;
+function dlCancelJob(job) {
+  if (!job || job.status === 'done') return;
   job.canceled = true;
-  if (job.resume) { const wake = job.resume; job.resume = null; wake(); }
+  const wake = job.resume;
+  job.resume = null;
+  wake?.();
   job.controller.abort();
+  // A queued job never reaches the fetch, so it has to be dropped here.
+  if (job.status === 'queued') dlDropJob(job, { message: '已取消' });
 }
 
-function dlCancel() {
-  dlBatchCanceled = true;
-  dlAbortSilently();
-}
-
-function downloadProgressShow(name, stage = '连接平台 CDN…') {
-  const panel = $('#download-progress');
-  if (!panel) return;
-  clearTimeout(downloadProgressHideTimer);
-  panel.hidden = false;
-  panel.classList.add('indeterminate');
-  panel.classList.add('show');
-  $('#dp-name').textContent = `正在下载：${name}`;
-  $('#dp-pct').textContent = '';
-  $('#dp-meta').textContent = stage;
-  $('#dp-bar').style.width = '0%';
-  dlSyncControls();
-  requestAnimationFrame(() => panel.classList.add('show'));
-}
-function downloadProgressSet(received, total) {
-  const panel = $('#download-progress');
-  if (!panel || panel.hidden) return;
-  const bar = $('#dp-bar');
-  const pct = total ? Math.min(100, Math.round(received / total * 100)) : null;
-  panel.classList.toggle('indeterminate', pct === null);
-  bar.style.width = pct === null ? '' : `${pct}%`;
-  $('#dp-pct').textContent = pct === null ? '' : `${pct}%`;
-  const large = total > 120 * 1024 * 1024;
-  $('#dp-meta').textContent = total
-    ? `${fmtBytes(received)} / ${fmtBytes(total)}${large ? ' · 大文件需缓存完成后保存' : ''}`
-    : `已接收 ${fmtBytes(received)}`;
-}
-function downloadProgressFinish(ok, message = '') {
-  const panel = $('#download-progress');
-  if (!panel) return;
-  if (!ok) {
-    panel.classList.remove('show', 'paused');
-    panel.hidden = true;
-    return;
+/** Retire a job: keep the card for a beat (so the result is readable), then remove. */
+function dlDropJob(job, { message = '', ok = true, delay = 0 } = {}) {
+  if (!job || job.status === 'done') return;
+  job.status = 'done';
+  job.clearIdle();
+  if (job.els) {
+    job.els.root.classList.add('is-done');
+    job.els.root.classList.toggle('is-error', !ok);
+    if (message) job.els.meta.textContent = message;
+    job.els.pause.hidden = true;
+    job.els.cancel.hidden = true;
   }
-  panel.classList.remove('indeterminate', 'paused');
-  $('#dp-bar').style.width = '100%';
-  $('#dp-pct').textContent = '100%';
-  $('#dp-meta').textContent = message || '已开始保存';
-  downloadProgressHideTimer = setTimeout(() => {
-    panel.classList.remove('show');
-    panel.hidden = true;
-  }, 1800);
+  dlPump(); // the slot is free right away, don't wait for the animation
+  const drop = () => {
+    const i = dlJobs.indexOf(job);
+    if (i >= 0) dlJobs.splice(i, 1);
+    job.els?.root.remove();
+    const stack = dlStackEl();
+    if (stack && !dlJobs.length) stack.hidden = true;
+  };
+  if (delay) setTimeout(drop, delay);
+  else drop();
 }
 
-async function downloadMedia(url, filename, btn = null, { quiet = false, resolve = null, stage = '', pauseable = null } = {}) {
+function dlProgress(job, received, total) {
+  job.received = received;
+  job.total = total;
+  const el = job.els;
+  if (!el) return;
+  const pct = total ? Math.min(100, Math.round(received / total * 100)) : null;
+  el.root.classList.toggle('is-indeterminate', pct === null);
+  el.bar.style.width = pct === null ? '' : `${pct}%`;
+  el.pct.textContent = pct === null ? '' : `${pct}%`;
+  const large = total > 120 * 1024 * 1024;
+  el.meta.textContent = job.paused
+    ? `${pct === null ? '' : `${pct}% · `}${fmtBytes(received)} · 已暂停，点「继续」接着下`
+    : total
+      ? `${fmtBytes(received)} / ${fmtBytes(total)}${large ? ' · 大文件需缓存完成后保存' : ''}`
+      : `已接收 ${fmtBytes(received)}`;
+  if (job.btn) downloadButtonProgress(job.btn, pct);
+}
+
+function dlSaveBlob(blob, filename) {
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 8000);
+}
+
+/** Stream one URL into memory, honouring this job's pause / cancel. */
+async function dlFetch(job, source, stage = '') {
+  if (stage) job.els.meta.textContent = stage;
+  job.armIdle();
+  const res = await fetch(source, { mode: 'cors', credentials: 'omit', cache: 'no-store', signal: job.controller.signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const total = Number(res.headers.get('content-length') || 0);
+  const type = res.headers.get('content-type') || 'application/octet-stream';
+  dlProgress(job, 0, total);
+  job.armIdle();
+  if (!res.body?.getReader) {
+    const blob = await res.blob();
+    dlProgress(job, blob.size, blob.size);
+    return blob;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let received = 0;
+  let last = 0;
+  for (;;) {
+    if (job.canceled) throw new DOMException('canceled', 'AbortError');
+    // Pausing just stops pulling: the stream applies backpressure and the
+    // network settles instead of buffering the whole file in memory.
+    if (job.paused) {
+      job.clearIdle();
+      await new Promise((wake) => { job.resume = wake; });
+      job.armIdle();
+    }
+    const { done, value } = await reader.read();
+    job.armIdle();
+    if (done) break;
+    if (value?.length) {
+      chunks.push(value);
+      received += value.length;
+      if (performance.now() - last > 240) {
+        dlProgress(job, received, total);
+        last = performance.now();
+      }
+    }
+  }
+  const blob = new Blob(chunks, { type });
+  dlProgress(job, total || blob.size, total || blob.size);
+  return blob;
+}
+
+async function downloadMedia(url, filename, btn = null, { quiet = false, resolve = null, stage = '', pauseable = null, label = '' } = {}) {
   if (!url && !resolve) { toast('没有可用的下载地址', 'err'); return false; }
   const target = safeFileName(filename, 'douyin-media');
   // A 300 KB image finishes before a pause could ever matter; only long media
   // streams get the control.
   const canPause = pauseable === null ? !/\.(jpe?g|png|webp|gif|avif)$/i.test(target) : pauseable;
-  // Two parallel downloads would fight over one progress card (and over the
-  // user's bandwidth); starting a new one drops the old job.
-  if (dlJob) dlAbortSilently();
-  const controller = new AbortController();
-  let idleTimer = null;
-  const job = {
-    controller, canceled: false, paused: false, resume: null,
-    canPause, received: 0, total: 0,
-    armIdle() {
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => controller.abort(), DL_IDLE_ABORT);
-    },
-    clearIdle() { clearTimeout(idleTimer); idleTimer = null; },
-  };
-  dlJob = job;
+  // 画质前缀只在名字里出现一次（文件名本身也带 -1080p，去掉尾巴免得重复）
+  const shown = label ? `${label} · ${target.replace(new RegExp(`-${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.mp4$`, 'i'), '')}.mp4` : target;
+  const job = dlCreateJob(shown, { canPause, btn });
+  await job.slot;
   downloadButtonStart(btn);
-  downloadProgressShow(target, stage || (resolve ? '解析视频直链…' : undefined));
-  job.armIdle();
   try {
     const source = resolve ? await resolve() : url;
-    const res = await fetch(source, { mode: 'cors', credentials: 'omit', cache: 'no-store', signal: controller.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const total = Number(res.headers.get('content-length') || 0);
-    job.total = total;
-    const type = res.headers.get('content-type') || 'application/octet-stream';
-    downloadProgressSet(0, total);
-    job.armIdle();
-    let blob;
-    if (res.body?.getReader) {
-      const reader = res.body.getReader();
-      const chunks = [];
-      let received = 0;
-      let last = 0;
-      for (;;) {
-        if (job.canceled) throw new DOMException('canceled', 'AbortError');
-        // Pausing simply stops pulling: the stream applies backpressure and the
-        // network settles instead of buffering the whole file in memory.
-        if (job.paused) {
-          job.clearIdle();
-          await new Promise((wake) => { job.resume = wake; });
-          job.armIdle();
-        }
-        const { done, value } = await reader.read();
-        job.armIdle();
-        if (done) break;
-        if (value?.length) {
-          chunks.push(value);
-          received += value.length;
-          job.received = received;
-          if (performance.now() - last > 240) {
-            if (total) downloadButtonProgress(btn, Math.round(received / total * 100));
-            downloadProgressSet(received, total);
-            last = performance.now();
-          }
-        }
-      }
-      blob = new Blob(chunks, { type });
-    } else {
-      blob = await res.blob();
-    }
+    const blob = await dlFetch(job, source, stage || '连接平台 CDN…');
     if (!blob.size) throw new Error('文件为空');
-    downloadProgressSet(total || blob.size, total || blob.size);
-    const objectUrl = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = objectUrl;
-    a.download = target;
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 8000);
-    downloadProgressFinish(true, '已开始保存到本地');
+    dlSaveBlob(blob, target);
+    dlDropJob(job, { message: '已保存到本地', delay: 1600 });
     return true;
   } catch (err) {
-    downloadProgressFinish(false);
     if (job.canceled) {
+      dlDropJob(job, { message: '已取消' });
       if (!quiet) toast('已取消下载', 'ok');
       return false;
     }
     const message = err?.name === 'AbortError' ? '下载超时（30 秒无数据），请重试' : err.message;
+    dlDropJob(job, { ok: false, message: `失败：${message}`, delay: 2600 });
     if (!quiet) toast(`下载失败：${message}`, 'err');
     return false;
   } finally {
     job.clearIdle();
-    if (dlJob === job) dlJob = null;
-    dlSyncControls();
     downloadButtonEnd(btn);
   }
 }
+
 async function downloadMany(urls, baseName = 'douyin', btn = null) {
   const list = (urls || []).filter(Boolean);
   if (!list.length) { toast('没有可下载的图片', 'err'); return; }
-  dlBatchCanceled = false;
+  // One card for the whole batch: 8 images are 8 transfers, not 8 jobs.
+  const job = dlCreateJob(`${list.length} 张图片`, { canPause: true, btn });
+  await job.slot;
   let ok = 0;
-  let done = 0;
-  for (; done < list.length; done++) {
-    if (dlBatchCanceled) break;
-    const okOne = await downloadMedia(list[done], imageFileName(baseName, list[done], done), btn, { quiet: true, pauseable: false });
-    if (okOne) ok += 1;
-    if (done < list.length - 1) await new Promise((resolve) => setTimeout(resolve, 420));
+  let tried = 0;
+  try {
+    for (let i = 0; i < list.length; i++) {
+      if (job.canceled) break;
+      tried = i + 1;
+      job.els.name.textContent = `下载图片 ${i + 1}/${list.length}`;
+      try {
+        const blob = await dlFetch(job, list[i], `第 ${i + 1} 张 · 连接 CDN…`);
+        if (!blob.size) throw new Error('文件为空');
+        dlSaveBlob(blob, imageFileName(baseName, list[i], i));
+        ok += 1;
+      } catch (err) {
+        if (job.canceled) break;
+        // A single bad image shouldn't sink the batch; keep going.
+      }
+      if (i < list.length - 1) await new Promise((r) => setTimeout(r, 420));
+    }
+  } finally {
+    job.clearIdle();
   }
-  if (dlBatchCanceled) {
-    toast(`已取消，剩余 ${Math.max(0, list.length - done)} 张未下载`, 'ok');
-    downloadProgressFinish(false);
+  if (job.canceled) {
+    dlDropJob(job, { message: '已取消' });
+    toast(`已取消，剩余 ${Math.max(0, list.length - tried + 1)} 张未下载`, 'ok');
     return;
   }
-  if (ok) {
-    downloadProgressFinish(true, `已开始保存 ${ok} 张图片${ok < list.length ? `，${list.length - ok} 张失败` : ''}`);
-  } else {
-    downloadProgressFinish(false);
+  if (ok) dlDropJob(job, { message: `已保存 ${ok} 张${ok < list.length ? `，${list.length - ok} 张失败` : ''}`, delay: 1800 });
+  else {
+    dlDropJob(job, { ok: false, message: '图片下载失败', delay: 2600 });
     toast('图片下载失败', 'err');
   }
 }
@@ -2263,8 +2328,6 @@ function bindInputs() {
     e.preventDefault();
     doParse();
   });
-  $('#dp-pause')?.addEventListener('click', dlTogglePause);
-  $('#dp-cancel')?.addEventListener('click', dlCancel);
   $('#user-btn')?.addEventListener('click', () => {
     const q = $('#user-input').value.trim();
     if (!q) { toast('输入抖音号，或粘贴快手主页链接', 'err'); return; }
@@ -2325,6 +2388,7 @@ document.addEventListener('click', async (e) => {
     const name = ds.name || `${awemeFileBase(a)}-${ratio}.mp4`;
     if (!vid) { toast('缺少视频参数，请重新解析后再试', 'err'); return; }
     downloadMedia('', name, el, {
+      label: ratio,
       stage: '解析视频直链…',
       resolve: async () => {
         const got = await api(`/api/video-url?vid=${encodeURIComponent(vid)}&ratio=${encodeURIComponent(ratio)}`);
