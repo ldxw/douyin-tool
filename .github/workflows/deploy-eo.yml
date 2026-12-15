@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 15
     env:
       EDGEONE_PAGES_API_TOKEN: ${{ secrets.EDGEONE_PAGES_API_TOKEN }}
+      EDGEONE_PAGES_API_REGION: ${{ vars.EDGEONE_AREA == 'chinese-mainland' && 'china' || 'global' }}
       EDGEONE_PROJECT: ${{ vars.EDGEONE_PROJECT || 'douyin-tool' }}
       EDGEONE_AREA: ${{ vars.EDGEONE_AREA || 'overseas' }}
       EDGEONE_LINK_MODE: ${{ vars.EDGEONE_LINK_MODE || 'link_existing' }}
@@ -42,12 +43,19 @@ jobs:
       - name: Link EdgeOne project
         if: steps.eo.outputs.enabled == 'true'
         run: |
-          npx edgeone makers link \
-            -t "$EDGEONE_PAGES_API_TOKEN" \
-            -n "$EDGEONE_PROJECT" \
-            -a "$EDGEONE_AREA" \
-            --mode "$EDGEONE_LINK_MODE" \
-            --skip-env-sync --json
+          for attempt in 1 2 3; do
+            echo "attempt $attempt"
+            if npx edgeone makers link \
+              -t "$EDGEONE_PAGES_API_TOKEN" \
+              -n "$EDGEONE_PROJECT" \
+              -a "$EDGEONE_AREA" \
+              --mode "$EDGEONE_LINK_MODE" \
+              --skip-env-sync --json; then
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
 
       - name: Sync site variables to EdgeOne
         if: steps.eo.outputs.enabled == 'true'
