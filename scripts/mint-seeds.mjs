@@ -75,7 +75,25 @@ async function mintOne(browser, index) {
 
 // 铸出来的 ac 对必须当场验证：CI 的 IP 也可能被抖音挑战，铸到一对废凭证就
 // 覆盖掉线上还能用的那对，整个「热榜 → 作品」就哑了。所以只写验证通过的。
+/**
+ * 拿一个「当下真实存在」的热点 id 来验证凭证。
+ * 优先用我们自己线上的 /api/hot：它是 CF 出口、已签名，比 CI 直连抖音那份
+ * 未签名榜单稳得多（GitHub 的 IP 直连时经常什么都拿不到）。
+ */
 async function pickHotSentenceId() {
+  const fromEnv = (process.env.HOT_SENTENCE_ID || '').trim();
+  if (/^\d{6,20}$/.test(fromEnv)) return fromEnv;
+  const base = (process.env.HOT_CHECK_BASE || 'https://dytool.cc.cd').replace(/\/+$/, '');
+  try {
+    const res = await fetch(`${base}/api/hot?platform=douyin`, {
+      headers: { 'user-agent': UA, accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
+    });
+    const json = await res.json();
+    const first = (json?.items || [])[0];
+    const sid = String(first?.url || '').split('/').pop();
+    if (/^\d{6,20}$/.test(sid)) return sid;
+  } catch { /* 站点不可达就退回直连 */ }
   try {
     const res = await fetch('https://www.douyin.com/aweme/v1/web/hot/search/list/?device_platform=webapp&aid=6383&channel=channel_pc_web&detail_list=1', {
       headers: { 'user-agent': UA, accept: 'application/json' },
