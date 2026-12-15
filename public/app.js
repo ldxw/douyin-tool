@@ -1,4 +1,8 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
+import {
+  DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
+} from './site-config-client.js?v=1.3.4';
+
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -30,23 +34,19 @@ const state = {
   historyModalType: '',
 };
 
-// Runtime branding. Defaults mirror the static HTML fallback so the title stays
+// Runtime branding. Defaults mirror the static HTML fallback so the page stays
 // sensible before /api/site-config resolves; the server also rewrites the static
-// markup per request. Only the JS-driven document.title needs a client copy.
-const SITE_CONFIG = {
-  siteName: '小黄鸭工具站',
-  brandName: '小黄鸭工具站',
-  brandEn: 'Duck Tools',
-  siteUrl: 'https://dytool.cc.cd',
-};
+// markup per request. Static hosts (EdgeOne Pages) serve index.html untouched,
+// so the browser applies the same values to the DOM after fetching the config.
+const SITE_CONFIG = mergeSiteConfig({ ...DEFAULT_CLIENT_SITE_CONFIG }, null);
 
 async function loadSiteConfig() {
   try {
     const cfg = await api('/api/site-config', { timeout: 8000 });
     if (cfg && typeof cfg === 'object') {
-      for (const key of Object.keys(SITE_CONFIG)) {
-        if (typeof cfg[key] === 'string' && cfg[key]) SITE_CONFIG[key] = cfg[key];
-      }
+      const merged = mergeSiteConfig({ ...DEFAULT_CLIENT_SITE_CONFIG }, cfg);
+      Object.assign(SITE_CONFIG, merged);
+      applySiteConfigToDocument(document, SITE_CONFIG);
     }
   } catch { /* keep static fallback branding */ }
   // Refresh the title for whichever view is active once config has settled.

@@ -244,6 +244,8 @@ BASE_URL=https://dytool.cc.cd npm run health
 
 前端标题、meta、canonical、og、仓库链接、域名都由这一套变量驱动；改变量后刷新页面即可看到新品牌，无需清缓存（注入响应带 `cache-control: no-store`）。前端拿不到 `/api/site-config` 时保留 `public/index.html` 里的静态默认值。
 
+**静态托管场景（EdgeOne Pages / 纯静态 CDN）**：`index.html` 由平台直出、不经过边缘函数注入，浏览器侧会在加载时请求 `/api/site-config`，由 `public/site-config-client.js` 把 10 个变量应用到标题、meta、canonical、og、JSON-LD、品牌文本、页脚与仓库链接（`applySiteConfigToDocument`，用 `textContent` / `setAttribute` 写入）。这只影响浏览器渲染后的页面；SEO 爬虫抓到的 HTML 仍是静态默认值，需要爬虫可见时请走带边缘函数注入的部署方式（Cloudflare Workers / EdgeOne 站点国内版）。
+
 ## 部署到 Cloudflare Workers
 
 ### 手动部署

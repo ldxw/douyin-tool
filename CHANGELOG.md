@@ -1,5 +1,15 @@
 # 更新日志
 
+## 1.3.4 — 2026-12-15
+
+**静态托管下的前端运行时配置**
+
+- 新增 `public/site-config-client.js`：浏览器侧拉取 `/api/site-config` 后，把 10 个站点变量应用到 `title`、meta description/keywords/author、canonical、og/twitter、JSON-LD、品牌文本、FAQ 标题、页脚与仓库链接（`textContent` / `setAttribute` 写入）。
+- `public/app.js` 启动时调用 `loadSiteConfig()`，`SITE_CONFIG` 从 4 字段扩到完整 10 字段，切 Tab 时的标题也跟随 `siteName`。
+- `public/index.html` 补齐 `#ld-json`、`#faq-login-summary`、`#footer-brand`、`#footer-site-link`、`#repo-link`、`#upstream-link` 等锚点 id，资源版本号升到 `?v=1.3.4`。
+- `_headers` 与 `edgeone.json` 为 `/site-config-client.js` 增加 `Cache-Control: max-age=300`。
+- 新增 4 组 `site-config-client` 纯函数单测（默认值一致、合并、派生、JSON-LD 替换）。
+
 ## 1.3.3 — 2026-12-14
 
 **文案与定位**

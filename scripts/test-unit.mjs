@@ -10,6 +10,10 @@ import {
   loadSiteConfig, publicSiteConfig, applySiteConfigToText, injectSiteConfig,
   DEFAULT_SITE_CONFIG,
 } from '../src/site-config.js';
+import {
+  DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, normalizeSiteConfig, siteHost,
+  replaceConfigStrings,
+} from '../public/site-config-client.js';
 
 test('host whitelist accepts only kuaishou properties', () => {
   for (const host of ['v.kuaishou.com', 'c.kuaishou.com', 'www.kuaishou.com', 'v.m.chenzhongtech.com', 'm.gifshow.com']) {
@@ -126,4 +130,57 @@ test('injectSiteConfig only rewrites html/text paths and sets no-store', async (
   const untouched = await injectSiteConfig(jsonRes, loadSiteConfig({ SITE_NAME: '新品牌' }), '/api/x');
   assert.equal(untouched.headers.get('cache-control'), null);
   assert.equal(await untouched.text(), '{"x":1}');
+});
+
+test('client config defaults mirror the server defaults', () => {
+  const server = publicSiteConfig(loadSiteConfig());
+  for (const key of Object.keys(DEFAULT_CLIENT_SITE_CONFIG)) {
+    assert.equal(DEFAULT_CLIENT_SITE_CONFIG[key], server[key], key);
+  }
+});
+
+test('mergeSiteConfig copies only non-empty strings', () => {
+  const base = { ...DEFAULT_CLIENT_SITE_CONFIG };
+  mergeSiteConfig(base, { siteName: '新站', brandName: '', brandEn: 42, siteUrl: null });
+  assert.equal(base.siteName, '新站');
+  assert.equal(base.brandName, DEFAULT_CLIENT_SITE_CONFIG.brandName);
+  assert.equal(base.brandEn, DEFAULT_CLIENT_SITE_CONFIG.brandEn);
+  assert.equal(base.siteUrl, DEFAULT_CLIENT_SITE_CONFIG.siteUrl);
+  assert.equal(mergeSiteConfig(base, null), base);
+});
+
+test('normalizeSiteConfig trims trailing slash and derives ogImage', () => {
+  const cfg = normalizeSiteConfig({ siteName: '测试站', siteUrl: 'https://x.example.com///', brandName: '', author: '' });
+  assert.equal(cfg.siteUrl, 'https://x.example.com');
+  assert.equal(cfg.brandName, '测试站');
+  assert.equal(cfg.author, '测试站');
+  assert.equal(cfg.ogImage, 'https://x.example.com/og-cover.png');
+  assert.equal(siteHost('https://x.example.com/'), 'x.example.com');
+  const custom = normalizeSiteConfig({ siteUrl: 'https://y.example.com' });
+  assert.equal(custom.ogImage, 'https://y.example.com/og-cover.png');
+  const explicitBrand = normalizeSiteConfig({ siteName: '站点乙', brandName: '品牌甲' });
+  assert.equal(explicitBrand.brandName, '品牌甲');
+  assert.equal(explicitBrand.author, '站点乙');
+});
+
+test('replaceConfigStrings swaps default brand strings inside JSON-LD', () => {
+  const json = {
+    '@id': 'https://dytool.cc.cd/#website',
+    url: 'https://dytool.cc.cd/',
+    name: '小黄鸭工具站',
+    alternateName: ['Duck Tools', 'dytool'],
+    repo: 'https://github.com/ldxw/douyin-tool',
+  };
+  const out = replaceConfigStrings(json, {
+    siteName: '新工具站', brandEn: 'New Tools', siteUrl: 'https://new.example.com',
+    repoUrl: 'https://github.com/me/new-tool',
+  });
+  assert.equal(out['@id'], 'https://new.example.com/#website');
+  assert.equal(out.url, 'https://new.example.com/');
+  assert.equal(out.name, '新工具站');
+  assert.equal(out.alternateName[0], 'New Tools');
+  assert.equal(out.alternateName[1], 'dytool');
+  assert.equal(out.repo, 'https://github.com/me/new-tool');
+  // Original object is not mutated.
+  assert.equal(json.name, '小黄鸭工具站');
 });
