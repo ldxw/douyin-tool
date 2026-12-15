@@ -23,13 +23,13 @@ jobs:
         with:
           node-version: 22
 
-      - name: Renew dytool.cc.cd if inside the 185-day window
+      - name: Renew domain if inside the 185-day window
         id: renew
         continue-on-error: true
         env:
           DNSHE_API_KEY: ${{ secrets.DNSHE_API_KEY }}
           DNSHE_API_SECRET: ${{ secrets.DNSHE_API_SECRET }}
-          DNSHE_DOMAIN: dytool.cc.cd
+          DNSHE_DOMAIN: ${{ vars.DNSHE_DOMAIN || 'dytool.cc.cd' }}
         run: node scripts/renew-domain.mjs
 
       - name: Open or update renewal failure issue
@@ -37,10 +37,11 @@ jobs:
         uses: actions/github-script@v7
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DOMAIN: ${{ vars.DNSHE_DOMAIN || 'dytool.cc.cd' }}
         with:
           script: |
             const { owner, repo } = context.repo;
-            const title = '域名自动续期失败｜dytool.cc.cd';
+            const title = `域名自动续期失败｜${process.env.DOMAIN}`;
             const open = await github.rest.issues.listForRepo({ owner, repo, state: 'open', per_page: 100 });
             const existing = open.data.find((issue) => issue.title === title && !issue.pull_request);
             const body = [
@@ -60,10 +61,11 @@ jobs:
         uses: actions/github-script@v7
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DOMAIN: ${{ vars.DNSHE_DOMAIN || 'dytool.cc.cd' }}
         with:
           script: |
             const { owner, repo } = context.repo;
-            const title = '域名自动续期失败｜dytool.cc.cd';
+            const title = `域名自动续期失败｜${process.env.DOMAIN}`;
             const open = await github.rest.issues.listForRepo({ owner, repo, state: 'open', per_page: 100 });
             const issue = open.data.find((item) => item.title === title && !item.pull_request);
             if (!issue) return;

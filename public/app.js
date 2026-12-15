@@ -1,4 +1,4 @@
-/* 小黄鸭工具站 front-end — no framework, no build step. */
+/* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -29,6 +29,29 @@ const state = {
   userQuery: '',
   historyModalType: '',
 };
+
+// Runtime branding. Defaults mirror the static HTML fallback so the title stays
+// sensible before /api/site-config resolves; the server also rewrites the static
+// markup per request. Only the JS-driven document.title needs a client copy.
+const SITE_CONFIG = {
+  siteName: '小黄鸭工具站',
+  brandName: '小黄鸭工具站',
+  brandEn: 'Duck Tools',
+  siteUrl: 'https://dytool.cc.cd',
+};
+
+async function loadSiteConfig() {
+  try {
+    const cfg = await api('/api/site-config', { timeout: 8000 });
+    if (cfg && typeof cfg === 'object') {
+      for (const key of Object.keys(SITE_CONFIG)) {
+        if (typeof cfg[key] === 'string' && cfg[key]) SITE_CONFIG[key] = cfg[key];
+      }
+    }
+  } catch { /* keep static fallback branding */ }
+  // Refresh the title for whichever view is active once config has settled.
+  document.title = `${VIEW_TITLES[state.view] || VIEW_TITLES.parse} · ${SITE_CONFIG.siteName}`;
+}
 
 const ICON = {
   download: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 17.5v1.2c0 1.3 1 2.3 2.3 2.3h9.4c1.3 0 2.3-1 2.3-2.3v-1.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -677,7 +700,7 @@ function switchView(name, { focus = false } = {}) {
     t.tabIndex = on ? 0 : -1;
   }
   if (location.hash !== `#${name}`) history.replaceState(null, '', `#${name}`);
-  document.title = `${VIEW_TITLES[name]} · 小黄鸭工具站`;
+  document.title = `${VIEW_TITLES[name]} · ${SITE_CONFIG.siteName}`;
   setTopbarHidden(false);
   resetTopbarScrollState();
   if (name !== 'live') {
@@ -2182,6 +2205,7 @@ function init() {
   try { state.parseEmptyHtml = $('#parse-empty')?.outerHTML || ''; } catch { state.parseEmptyHtml = ''; }
   initShell();
   bindInputs();
+  loadSiteConfig();
   setTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light', { persist: false });
 }
 

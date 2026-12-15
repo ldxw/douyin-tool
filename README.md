@@ -4,12 +4,16 @@
 
 **在线站点：<https://dytool.cc.cd/>**
 
-[![CI & deploy](https://github.com/xhynice/douyin-tool-cloudflare/actions/workflows/ci-deploy.yml/badge.svg)](https://github.com/xhynice/douyin-tool-cloudflare/actions/workflows/ci-deploy.yml)
-[![API health check](https://github.com/xhynice/douyin-tool-cloudflare/actions/workflows/health-check.yml/badge.svg)](https://github.com/xhynice/douyin-tool-cloudflare/actions/workflows/health-check.yml)
+[![CI & deploy](https://github.com/ldxw/douyin-tool/actions/workflows/ci-deploy.yml/badge.svg)](https://github.com/ldxw/douyin-tool/actions/workflows/ci-deploy.yml)
+[![API health check](https://github.com/ldxw/douyin-tool/actions/workflows/health-check.yml/badge.svg)](https://github.com/ldxw/douyin-tool/actions/workflows/health-check.yml)
 
 小黄鸭工具站是一个可直接部署在 **Cloudflare Workers 免费版** 的抖音 / 快手解析站：分享口令 / 作品链接解析、多画质视频、封面、音频、单图 / 多图图文、层级评论、账号首屏作品、批量直链、直播间多画质与（抖音）实时弹幕。同一套前端与 API 形状服务两个平台，平台差异收敛在两个数据层里。
 
 前端是零依赖的原生 HTML / CSS / JS，黄色小鸭品牌、浅色 / 深色主题、320px 起的响应式布局；媒体字节直连平台 CDN，不经过 Worker 转发。Worker 只做签名（抖音）、SSR 解析（快手）、JSON 归一化和「视频直链解析」这一步轻量跳转。
+
+## 来源与致谢
+
+本项目基于 [xhynice/douyin-tool-cloudflare](https://github.com/xhynice/douyin-tool-cloudflare) 改造，保留原项目的解析思路与 API 形状，并在此基础上完成品牌独立、EdgeOne 真适配、三入口共享核心与运行时配置。原作者仓库：<https://github.com/xhynice/douyin-tool-cloudflare>。
 
 ## 平台支持
 
@@ -71,7 +75,9 @@
 ```
 douyin-tool/
 ├─ src/
-│  ├─ index.js            # Worker 路由 + Cache API + 限流
+│  ├─ index.js            # Cloudflare Workers 入口（绑定 ASSETS 与 Cache API）
+│  ├─ core/
+│  │  └─ api.js           # 平台无关的共享 API 管线（路由、限流、缓存）
 │  ├─ seeds.js            # 游客 Cookie 种子池（匿名凭证）
 │  ├─ live-guard.js       # 直播 ticket-guard 本地公钥
 │  └─ lib/
@@ -108,6 +114,11 @@ douyin-tool/
 │  ├─ health-check.yml    # 每 6 小时线上健康检查
 │  ├─ refresh-seeds.yml   # 每周刷新游客 Cookie
 │  └─ domain-renew.yml    # 每周检查 dytool.cc.cd 续期窗口
+├─ edge-functions/
+│  └─ api/[[default]].js  # EdgeOne Makers（国际版）边缘函数入口
+├─ edgeone-site/
+│  └─ index.js            # EdgeOne 站点（国内版）边缘函数入口
+├─ edgeone.json           # EdgeOne Makers 配置（输出目录与响应头）
 ├─ wrangler.toml
 └─ package.json
 ```
@@ -118,8 +129,32 @@ douyin-tool/
 
 ```bash
 npm install
-npm run dev          # http://127.0.0.1:8787
+
+# 以 Cloudflare Worker 环境运行
+npm run dev-cf     # http://127.0.0.1:8787
+
+# 以 EdgeOne Functions 环境运行
+npm run dev-eo     # http://localhost:8088
 ```
+
+三套入口共用 `src/core/api.js`：`src/index.js`（Workers）、`edge-functions/api/[[default]].js`（EdgeOne Makers 国际版）、`edgeone-site/index.js`（EdgeOne 站点国内版）。`dev` 与 `dev-cf` 等价，保留为旧习惯的短名。
+
+`npm run dev-eo`（即 `edgeone makers dev`）需要先鉴权，否则 CLI 直接退出并提示
+`You are not authenticated ... Please provide a token via -t <token> or set the EDGEONE_PAGES_API_TOKEN`：
+
+```bash
+# 方式一：环境变量（CI / 非交互）
+export EDGEONE_PAGES_API_TOKEN=<token>
+npm run dev-eo
+
+# 方式二：一次性登录，凭据落盘后 dev-eo 直接可用
+npx edgeone login -t <token>
+npm run dev-eo
+```
+
+它起的是**云端调试函数**（CLI 调 `CreateDebugFunction` 建一个远端调试实例再本地转发），
+不是纯离线 runner，所以断网或无 token 时无法启动；离线验证 API 语义请用 `npm run dev-cf`
+（同样的 `src/core/api.js`），或直接跑 `npm run test:e2e`。
 
 检查与测试分三层，全都不需要额外依赖：
 
@@ -130,7 +165,7 @@ npm run test:e2e    # 真实数据端到端（需要先 npm run dev）
 # 或 BASE=http://127.0.0.1:8787 node scripts/test-api.mjs
 ```
 
-- **lint**：`node --check` 扫 `src/`、`scripts/`、`public/*.js`；校验 `index.html` 的 `?v=` 与 `package.json` 版本一致；禁止 Worker 里出现 `console.log`；确认 `_headers` 的 CSP 关键指令没被改动。
+- **lint**：`node --check` 扫 `src/`、`scripts/`、`edge-functions/`、`edgeone-site/`、`public/*.js`；校验 `index.html` 的 `?v=` 与 `package.json` 版本一致；禁止请求路径代码里出现 `console.log`；确认 `_headers` 与 `edgeone.json` 的 CSP 关键指令没被改动。
 - **单测**：`parseKuaishouUrl` 的 5 种页面形态、`toKuaishouPage` 的 host 重写、`isKuaishouHost` 拒绝后缀伪装，全部离线可跑。
 - **端到端 28 项**：抖音健康检查、作品 / 直播链接解析、15 档画质、`video_id`、`/api/video-url`、非法画质、图文、评论富媒体、二级回复、账号资料 / 作品、直播；快手解析、作品、`full=1` 单次往返、评论、评论字段形状、二级回复、裸快手号的引导错误、参数校验；以及非抖音链接、伪域名、超长文本、分块 60KB、405 等安全用例。
 
@@ -143,6 +178,34 @@ BASE_URL=https://dytool.cc.cd npm run health
 ```
 
 检查覆盖首页、`/api/health`、作品链接解析、作品 / 图文、视频直链解析、评论、账号资料 / 作品、直播间和弹幕；失败自动重试，报告写入 `health-report.md`。
+
+## 运行时配置（变量驱动）
+
+站点名、品牌名、域名、仓库地址等都可以用环境变量覆盖，**改变量后下一个请求即生效**，不必改代码或重新构建。`public/index.html` 保留默认品牌作为静态兜底（SEO / 无配置场景），三个入口在每次请求时把当前变量值注入 HTML 与文本响应，`/api/site-config` 把同一份配置下发给前端。
+
+配置读取逻辑在 `src/site-config.js`，三个入口共用。变量优先级从高到低：平台注入的环境对象 → `globalThis.__SITE_CONFIG_ENV__` / `globalThis.env` → `process.env`（本地）→ 默认值。
+
+| 变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `SITE_NAME` | 小黄鸭工具站 | 站点名，同时作为未显式设置时的品牌名 / 作者 / 描述派生基准 |
+| `BRAND_NAME` | 跟随 `SITE_NAME` | 品牌名 |
+| `BRAND_EN` | Duck Tools | 英文品牌名 |
+| `SITE_URL` | https://dytool.cc.cd | 站点根 URL，决定 canonical / og / 域名替换 |
+| `SITE_DESCRIPTION` | 见默认配置 | meta description，支持含 `<` `"` 的值（会自动转义） |
+| `SITE_KEYWORDS` | 见默认配置 | meta keywords |
+| `SITE_AUTHOR` | 跟随 `SITE_NAME` | meta author |
+| `REPO_URL` | https://github.com/ldxw/douyin-tool | 本仓库地址 |
+| `UPSTREAM_REPO_URL` | https://github.com/xhynice/douyin-tool-cloudflare | 上游署名地址 |
+| `OG_IMAGE` | `${SITE_URL}/og-cover.png` | 社交分享封面 |
+
+配置位置：
+
+- **Cloudflare Workers**：`wrangler.toml` 的 `[vars]`，或在 Workers 控制台「Settings → Variables」里改，热更新无需重新部署。
+- **EdgeOne 站点国内版**：控制台「边缘函数 → 变量」或环境变量注入点，变量以全局对象形式出现在边缘函数运行时，入口通过 `globalThis` 读取。
+- **EdgeOne Makers 国际版**：控制台环境变量 / `.env`，构建与运行时都会注入。
+- **本地**：直接设 shell 环境变量后跑 `npm run dev-cf`。
+
+前端标题、meta、canonical、og、仓库链接、域名都由这一套变量驱动；改变量后刷新页面即可看到新品牌，无需清缓存（注入响应带 `cache-control: no-store`）。前端拿不到 `/api/site-config` 时保留 `public/index.html` 里的静态默认值。
 
 ## 部署到 Cloudflare Workers
 
@@ -195,6 +258,57 @@ npx wrangler delete --config wrangler.preview.toml   # 用完即删
 | `INDEXNOW_KEY` | Variable | 默认 `dytoolcccd2026` |
 
 > 所有密钥只放在 GitHub Secrets，不写入仓库、不进构建产物、不出现在日志。`src/seeds.js` 是匿名游客 Cookie，不含账号密码。
+
+## 部署到 EdgeOne
+
+同一套 `src/core/api.js` 通过三个入口适配不同运行时，平台差异只在入口文件里：
+
+| 目标 | 入口 | 运行时形态 | 静态资源 |
+| --- | --- | --- | --- |
+| Cloudflare Workers | `src/index.js` | `export default { fetch }` | `env.ASSETS.fetch`（绑定 `./public`） |
+| EdgeOne Makers（国际版） | `edge-functions/api/[[default]].js` | `export default onRequest(context)` | `edgeone.json` 的 `outputDirectory: ./public` |
+| EdgeOne 站点（国内版） | `edgeone-site/index.js` | `addEventListener('fetch', …)` | 站点自身 `fetch(request)` 回源 |
+
+三套入口都用 `caches.open('douyin-tool')` 作为缓存命名空间（同源实例内互相隔离于默认站点缓存），IP 来源分别是 `cf-connecting-ip` / `request.eo.clientIp` / `request.eo.clientIp`。
+
+### EdgeOne Makers（国际版）
+
+`edgeone.json` 已声明输出目录与全部安全响应头（CSP / HSTS / nosniff / frame-ancestors 等），lint 会校验这些关键指令没有被改动。
+
+```bash
+# 手动部署（token 来自 EdgeOne 控制台 API Token）
+npx edgeone makers deploy ./public -n xiaohuangya-tool -t <token> -e production
+# -a global | overseas | chinese-mainland 选择加速区域，国际版站点用 overseas
+```
+
+Makers 的路由文件名大小写敏感，`edge-functions/api/[[default]].js` 是兜底函数，覆盖 `/api/*` 全部路径。
+
+### EdgeOne 站点边缘函数（国内版）
+
+国内版站点用的是**边缘函数**而不是 Makers，入口是 `edgeone-site/index.js`，采用
+`addEventListener('fetch', event => …)` 形式（该运行时没有 `export default` 约定）。
+`/api/*` 交给共享管线，其余路径 `fetch(request)` 回源到站点静态资源。
+
+- 需要已备案域名并在腾讯云 EdgeOne 控制台创建站点；
+- 在「边缘函数」里新建函数，粘贴 / 打包 `edgeone-site/index.js` 及其依赖的 `src/`；
+- 绑定触发规则要让**所有页面路径**经过该函数（至少 `/`、`*.html`、`/llms.txt`、`/robots.txt`、`/sitemap.xml`、`/site.webmanifest`），不能只绑 `/api/*`。入口对 `/api/*` 走共享管线，其余路径 `fetch(request)` 回源后再注入运行时配置；只绑 `/api/*` 会让静态页面拿不到动态品牌。
+- `edge-functions/` 目录只给 Makers 用，国内版站点不要把它当作入口。
+- 运行时变量在控制台「边缘函数 → 变量 / 环境变量」里设置，入口从 `globalThis.env` / `globalThis.__SITE_CONFIG_ENV__` 读取，改完下一个请求生效。
+
+### 手动部署（当前采用）
+
+EdgeOne 部署走手动方式，不接 GitHub 自动部署：
+
+```bash
+# 手动部署（token 来自 EdgeOne 控制台 API Token）
+npm run deploy-eo
+# 等价于 edgeone makers deploy ./public -n xiaohuangya-tool -e production
+# 国际版站点加 -a overseas；先 export EDGEONE_PAGES_API_TOKEN=<token> 或用 -t <token>
+```
+
+EdgeOne Pages 控制台也支持连接 GitHub 自动部署（官方说明：<https://edgeone.ai/products/pages>，
+快速上手 <https://edgeone.ai/document/54208>），当前仓库未启用；需要时可在控制台
+「Pages → 创建项目 → 导入仓库」自行开启，构建命令 `npm run check`、输出目录 `public`。
 
 ## 自动化维护
 

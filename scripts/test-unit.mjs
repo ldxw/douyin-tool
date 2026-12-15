@@ -6,6 +6,10 @@ import assert from 'node:assert/strict';
 import {
   isKuaishouHost, extractKuaishouUrl, parseKuaishouUrl, toKuaishouPage,
 } from '../src/lib/kuaishou.js';
+import {
+  loadSiteConfig, publicSiteConfig, applySiteConfigToText, injectSiteConfig,
+  DEFAULT_SITE_CONFIG,
+} from '../src/site-config.js';
 
 test('host whitelist accepts only kuaishou properties', () => {
   for (const host of ['v.kuaishou.com', 'c.kuaishou.com', 'www.kuaishou.com', 'v.m.chenzhongtech.com', 'm.gifshow.com']) {
@@ -52,4 +56,74 @@ test('toKuaishouPage pins pages to a host Cloudflare can reach', () => {
     'https://c.kuaishou.com/fw/user/iiiuu34666999?shareToken=abc',
   );
   assert.equal(toKuaishouPage('https://example.com/x'), '');
+});
+
+test('loadSiteConfig respects priority and derives dependant fields', () => {
+  const high = { SITE_NAME: '测试工具站', SITE_URL: 'https://example.com/' };
+  const low = { SITE_NAME: '低优先级', SITE_URL: 'https://low.example.com' };
+  const cfg = loadSiteConfig(high, low);
+  assert.equal(cfg.siteName, '测试工具站');
+  assert.equal(cfg.siteUrl, 'https://example.com');
+  // Derived fields follow a changed name/domain when not explicitly set.
+  assert.equal(cfg.brandName, '测试工具站');
+  assert.equal(cfg.author, '测试工具站');
+  assert.ok(cfg.description.includes('测试工具站'));
+  assert.ok(!cfg.description.includes('dytool.cc.cd'));
+  assert.equal(cfg.ogImage, 'https://example.com/og-cover.png');
+});
+
+test('loadSiteConfig keeps explicit fields and ignores blank/control values', () => {
+  const cfg = loadSiteConfig({
+    SITE_NAME: '  新站  ',
+    SITE_URL: '  https://new.example.com  ',
+    DESCRIPTION: 'ignored key',
+    SITE_DESCRIPTION: '自定义描述<script>',
+    SITE_AUTHOR: '   ',
+  });
+  assert.equal(cfg.siteName, '新站');
+  assert.equal(cfg.siteUrl, 'https://new.example.com');
+  // Control characters are stripped; HTML-significant text is kept and escaped
+  // later by escapeHtmlAttr when written into a meta attribute.
+  assert.equal(cfg.description, '自定义描述<script>');
+  // Blank author falls back to the derived site name.
+  assert.equal(cfg.author, '新站');
+  // A lower-priority explicit brand must not be overwritten by derivation.
+  const withBrand = loadSiteConfig({ BRAND_NAME: '品牌甲' }, { SITE_NAME: '站点乙' });
+  assert.equal(withBrand.brandName, '品牌甲');
+});
+
+test('publicSiteConfig exposes a stable shape and falls back to defaults', () => {
+  const pub = publicSiteConfig(loadSiteConfig());
+  for (const key of Object.keys(DEFAULT_SITE_CONFIG)) assert.equal(key in pub, true, key);
+  assert.deepEqual(publicSiteConfig(), publicSiteConfig(DEFAULT_SITE_CONFIG));
+});
+
+test('applySiteConfigToText escapes meta attributes and replaces brand/url', () => {
+  const html = '<title>小黄鸭工具站</title>'
+    + '<meta name="description" content="' + DEFAULT_SITE_CONFIG.description + '">'
+    + '<meta name="author" content="小黄鸭工具站">'
+    + '<a href="https://dytool.cc.cd/">https://dytool.cc.cd/</a>';
+  const out = applySiteConfigToText(html, loadSiteConfig({
+    SITE_NAME: 'A"B站',
+    SITE_URL: 'https://a.example.com',
+    SITE_DESCRIPTION: 'x"><script>alert(1)</script>',
+  }));
+  assert.ok(out.includes('<title>A"B站</title>'));
+  assert.ok(out.includes('content="x&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"'));
+  assert.ok(!out.includes('dytool.cc.cd'));
+  assert.ok(out.includes('https://a.example.com'));
+});
+
+test('injectSiteConfig only rewrites html/text paths and sets no-store', async () => {
+  const makeRes = (contentType) => new Response('<title>小黄鸭工具站</title>', {
+    headers: { 'content-type': contentType },
+  });
+  const html = await injectSiteConfig(makeRes('text/html; charset=utf-8'), loadSiteConfig({ SITE_NAME: '新品牌' }), '/');
+  assert.equal(html.headers.get('cache-control'), 'no-store');
+  assert.ok((await html.text()).includes('新品牌'));
+
+  const jsonRes = new Response('{"x":1}', { headers: { 'content-type': 'application/json' } });
+  const untouched = await injectSiteConfig(jsonRes, loadSiteConfig({ SITE_NAME: '新品牌' }), '/api/x');
+  assert.equal(untouched.headers.get('cache-control'), null);
+  assert.equal(await untouched.text(), '{"x":1}');
 });

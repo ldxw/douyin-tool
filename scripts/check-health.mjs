@@ -1,9 +1,11 @@
-// Production health check for a deployed 小黄鸭工具站 Worker.
+// Production health check for a deployed tool-site Worker.
 // BASE_URL=https://your-worker.workers.dev node scripts/check-health.mjs
 // Writes health-report.md and exits non-zero when a critical check fails.
 import { writeFileSync } from 'node:fs';
 
 const BASE = (process.env.BASE_URL || process.env.DEPLOY_URL || '').replace(/\/+$/, '');
+// Brand is runtime-configurable; refreshed from /api/site-config during the run.
+let siteName = (process.env.SITE_NAME || '').trim() || '工具站';
 const VIDEO = (process.env.HEALTH_VIDEO || '7707966273220995301').trim();
 const IMAGE = (process.env.HEALTH_IMAGE || '7711186441636112847').trim();
 const USER = (process.env.HEALTH_USER || 'chenhuina888666').trim();
@@ -26,9 +28,12 @@ function esc(value) {
 function markdownLink(value) {
   return `[${esc(value)}](${esc(value)})`;
 }
+function escRe(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 function writeReport() {
   const rows = records.map((r) => `| ${esc(r.name)} | ${r.ok ? '✅' : '❌'} | ${esc(r.detail)} | ${r.ms}ms |`).join('\n');
-  const file = `# 小黄鸭工具站 API 健康检查\n\n` +
+  const file = `# ${siteName} API 健康检查\n\n` +
     `- 目标：${BASE ? markdownLink(BASE) : '（未配置 DEPLOY_URL）'}\n` +
     `- 时间：${startedAt.toISOString()}\n` +
     `- 运行：${process.env.GITHUB_RUN_ID ? `[GitHub Actions #${process.env.GITHUB_RUN_ID}](https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID})` : '本地'}\n\n` +
@@ -82,9 +87,17 @@ async function getJson(path) {
   return result;
 }
 
+// Branding is runtime-configurable; read the active name before checking HTML.
+try {
+  const cfg = await getJson('/api/site-config');
+  if (cfg.data?.siteName) siteName = cfg.data.siteName;
+} catch { /* keep SITE_NAME / default fallback */ }
+
 await check('首页静态资源', async () => {
   const result = await request('/');
-  if (!/<title>[^<]*小黄鸭工具站/.test(result.text)) throw new Error('首页不是小黄鸭工具站页面');
+  if (!new RegExp(`<title>[^<]*${escRe(siteName)}`).test(result.text)) {
+    throw new Error(`首页标题未包含配置的站点名「${siteName}」`);
+  }
   return `HTTP ${result.res.status} · ${Math.round(result.ms)}ms`;
 });
 
