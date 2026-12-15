@@ -204,7 +204,8 @@ function downloadButtonStart(btn) {
     btn.dataset.dlDisabled = btn.disabled ? '1' : '0';
   }
   btn.dataset.dlDisabled = btn.disabled ? '1' : '0';
-  btn.disabled = true;
+  // 不锁按钮：并行下载已经是常态，锁住按钮等于"下着这个就不能点下一个"。
+  // 每次点击都是一个独立任务、独立进度卡，重复点多只是多一张卡。
   btn.classList.add('is-loading');
   if (compact) {
     // Keep the round icon button's geometry; the global progress card
@@ -456,8 +457,8 @@ async function downloadMedia(url, filename, btn = null, { quiet = false, resolve
   // A 300 KB image finishes before a pause could ever matter; only long media
   // streams get the control.
   const canPause = pauseable === null ? !/\.(jpe?g|png|webp|gif|avif)$/i.test(target) : pauseable;
-  // 画质前缀只在名字里出现一次（文件名本身也带 -1080p，去掉尾巴免得重复）
-  const shown = label ? `${label} · ${target.replace(new RegExp(`-${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.mp4$`, 'i'), '')}.mp4` : target;
+  // 画质前缀只在名字里出现一次：文件名本身带 -1080p / -576p / -video 尾巴，剥掉再拼
+  const shown = label ? `${label} · ${target.replace(/-(?:\d{3,4}p|video)\.mp4$/i, '')}.mp4` : target;
   const job = dlCreateJob(shown, { canPause, btn });
   await job.slot;
   downloadButtonStart(btn);
@@ -1198,7 +1199,7 @@ function qualityMenuHtml(a) {
         <span><span class="mi-label">${esc(q.label || '原画')}</span><br><span class="mi-meta">无平台水印${q.resolution ? ` · ${q.resolution}p` : ''}</span></span>
         <span class="mi-icon">${ICON.download}</span>
       </button>`
-        : `<button class="menu-item" type="button" data-download-quality data-vid="${esc(q.video_id || a.video?.video_id || '')}" data-ratio="${esc(ratioForResolution(q.resolution))}" data-name="${esc(qualityFileName(awemeFileBase(a), q))}">
+        : `<button class="menu-item" type="button" data-download-quality data-vid="${esc(q.video_id || a.video?.video_id || '')}" data-ratio="${esc(ratioForResolution(q.resolution))}" data-label="${esc(q.label || (q.resolution ? `${q.resolution}p` : ''))}" data-name="${esc(qualityFileName(awemeFileBase(a), q))}">
         <span><span class="mi-label">${esc(q.label || '默认画质')}</span><br><span class="mi-meta">${q.watermark ? '带水印' : '无水印'}${q.bitrate ? ` · ${q.bitrate} kbps` : ''}</span></span>
         <span class="mi-icon">${ICON.download}</span>
       </button>`)).join('')}
@@ -2388,7 +2389,7 @@ document.addEventListener('click', async (e) => {
     const name = ds.name || `${awemeFileBase(a)}-${ratio}.mp4`;
     if (!vid) { toast('缺少视频参数，请重新解析后再试', 'err'); return; }
     downloadMedia('', name, el, {
-      label: ratio,
+      label: ds.label || ratio,
       stage: '解析视频直链…',
       resolve: async () => {
         const got = await api(`/api/video-url?vid=${encodeURIComponent(vid)}&ratio=${encodeURIComponent(ratio)}`);
