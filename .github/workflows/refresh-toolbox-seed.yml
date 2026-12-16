@@ -1,0 +1,47 @@
+name: Refresh toolbox seeds
+
+# 独立任务：只铸新 ck 推送到外部工具站插件，不碰原版 seeds.js / wrangler deploy / EdgeOne。
+# 与原版 Refresh guest seeds & deploy 完全解耦，可单独启停、单独触发。
+
+on:
+  schedule:
+    - cron: '30 4 * * 1' # 周一 12:30 Asia/Shanghai，错开原版 04:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-toolbox-seed
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Mint and push ck to external site (retry up to 3 times)
+        id: push
+        run: |
+          for attempt in 1 2 3; do
+            echo "attempt $attempt"
+            if node scripts/mint-toolbox-seed.mjs; then exit 0; fi
+            sleep 15
+          done
+          echo "::error::铸 ck 或推送外部站点失败，外部站点保留旧凭证。"
+          exit 1
+        env:
+          TOOLBOX_SEED_COUNT: 3
+          TOOLBOX_SEED_URL: ${{ vars.TOOLBOX_SEED_URL }}
+          TOOLBOX_SEED_TOKEN: ${{ secrets.TOOLBOX_SEED_TOKEN }}
