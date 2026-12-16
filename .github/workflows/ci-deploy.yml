@@ -246,3 +246,107 @@ jobs:
             -a "$EDGEONE_AREA" \
             -t "$EDGEONE_PAGES_API_TOKEN" \
             --json --skip-ai-gateway-sync
+
+  deploy-eo-cn:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EDGEONE_CN_API_TOKEN: ${{ secrets.EDGEONE_CN_API_TOKEN }}
+      EDGEONE_PAGES_API_REGION: china
+      EDGEONE_CN_PROJECT: ${{ vars.EDGEONE_CN_PROJECT || 'douyin-tool-cn' }}
+      EDGEONE_LINK_MODE: ${{ vars.EDGEONE_LINK_MODE || 'auto' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Check EdgeOne CN credentials
+        id: eo_cn
+        run: |
+          if [ -n "$EDGEONE_CN_API_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::未配置 EDGEONE_CN_API_TOKEN，跳过 EdgeOne 国内版部署"
+          fi
+
+      - name: Link EdgeOne CN project
+        if: steps.eo_cn.outputs.enabled == 'true'
+        run: |
+          for attempt in 1 2 3; do
+            echo "attempt $attempt"
+            if npx edgeone makers link \
+              -t "$EDGEONE_CN_API_TOKEN" \
+              -n "$EDGEONE_CN_PROJECT" \
+              -a chinese-mainland \
+              --mode "$EDGEONE_LINK_MODE" \
+              --skip-env-sync --json; then
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
+
+      - name: Sync site variables to EdgeOne CN
+        if: steps.eo_cn.outputs.enabled == 'true'
+        env:
+          SITE_CONFIG: ${{ vars.EOCN_SITE_CONFIG || vars.SITE_CONFIG }}
+          SITE_NAME: ${{ vars.EOCN_SITE_NAME || vars.SITE_NAME }}
+          BRAND_NAME: ${{ vars.EOCN_BRAND_NAME || vars.BRAND_NAME }}
+          BRAND_EN: ${{ vars.EOCN_BRAND_EN || vars.BRAND_EN }}
+          SITE_URL: ${{ vars.EOCN_SITE_URL || vars.SITE_URL }}
+          SITE_DESCRIPTION: ${{ vars.EOCN_SITE_DESCRIPTION || vars.SITE_DESCRIPTION }}
+          SITE_KEYWORDS: ${{ vars.EOCN_SITE_KEYWORDS || vars.SITE_KEYWORDS }}
+          SITE_AUTHOR: ${{ vars.EOCN_SITE_AUTHOR || vars.SITE_AUTHOR }}
+          UPSTREAM_REPO_URL: ${{ vars.EOCN_UPSTREAM_REPO_URL || vars.UPSTREAM_REPO_URL }}
+          OG_IMAGE: ${{ vars.EOCN_OG_IMAGE || vars.OG_IMAGE }}
+          FAVICON_URL: ${{ vars.EOCN_FAVICON_URL || vars.FAVICON_URL }}
+          APPLE_TOUCH_ICON: ${{ vars.EOCN_APPLE_TOUCH_ICON || vars.APPLE_TOUCH_ICON }}
+          MANIFEST_URL: ${{ vars.EOCN_MANIFEST_URL || vars.MANIFEST_URL }}
+          LOGO_URL: ${{ vars.EOCN_LOGO_URL || vars.LOGO_URL }}
+          SHORT_NAME: ${{ vars.EOCN_SHORT_NAME || vars.SHORT_NAME }}
+        run: |
+          set -euo pipefail
+          set_var() {
+            local name="$1" value="${2:-}"
+            if [ -z "$value" ]; then
+              echo "skip $name (not set)"
+              return 0
+            fi
+            echo "set $name"
+            npx edgeone makers env set "$name" "$value" -e production -t "$EDGEONE_CN_API_TOKEN"
+          }
+          set_var SITE_CONFIG "$SITE_CONFIG"
+          set_var SITE_NAME "$SITE_NAME"
+          set_var BRAND_NAME "$BRAND_NAME"
+          set_var BRAND_EN "$BRAND_EN"
+          set_var SITE_URL "$SITE_URL"
+          set_var SITE_DESCRIPTION "$SITE_DESCRIPTION"
+          set_var SITE_KEYWORDS "$SITE_KEYWORDS"
+          set_var SITE_AUTHOR "$SITE_AUTHOR"
+          set_var UPSTREAM_REPO_URL "$UPSTREAM_REPO_URL"
+          set_var OG_IMAGE "$OG_IMAGE"
+          set_var FAVICON_URL "$FAVICON_URL"
+          set_var APPLE_TOUCH_ICON "$APPLE_TOUCH_ICON"
+          set_var MANIFEST_URL "$MANIFEST_URL"
+          set_var LOGO_URL "$LOGO_URL"
+          set_var SHORT_NAME "$SHORT_NAME"
+
+      - name: Build EdgeOne CN output
+        if: steps.eo_cn.outputs.enabled == 'true'
+        run: npm run build-eo
+
+      - name: Deploy to EdgeOne CN
+        if: steps.eo_cn.outputs.enabled == 'true'
+        run: |
+          npx edgeone makers deploy ./ \
+            -n "$EDGEONE_CN_PROJECT" \
+            -e production \
+            -a chinese-mainland \
+            -t "$EDGEONE_CN_API_TOKEN" \
+            --json --skip-ai-gateway-sync
