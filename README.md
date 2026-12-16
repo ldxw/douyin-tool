@@ -542,6 +542,16 @@ Node 版本 22，站点变量在控制台「环境变量」里设置。
 2. 最多重试 3 次，成功后写回 `src/seeds.js`；
 3. 有变化才提交，并依次部署 Cloudflare（配了 CF 凭据时）与 EdgeOne（配了 `EDGEONE_PAGES_API_TOKEN` 时：link → 同步站点变量 → `build-eo` → `deploy ./`）；任一平台未配凭据时跳过该平台并打 `::notice::`，workflow 仍成功；失败时保留旧种子并开 Issue。
 
+### 游客 Cookie 推送到工具站插件
+
+`.github/workflows/refresh-toolbox-seed.yml` 每周一 04:30 UTC（北京 12:30）运行，也可以在 **Actions → Refresh toolbox seeds → Run workflow** 手动触发。它和上面的「游客 Cookie 刷新」完全解耦：只铸新 ck 推送到外部工具站插件落盘，不写 `src/seeds.js`、不提交、不部署 Cloudflare / EdgeOne，两套可以单独启停。
+
+1. `scripts/mint-toolbox-seed.mjs` 用 Playwright 打开抖音公开页，提取 `ttwid`、`UIFID_TEMP`、`s_v_web_id`、`webid`，组装成新 seeds；
+2. POST 到 `${TOOLBOX_SEED_URL}/api/douyintool/seedRefresh`，body 为 `{token, seeds}`，站点用 `hash_equals` 校验 token 后原子写入 `runtime/douyintool_seeds.json`；
+3. 插件运行时优先读落盘的新凭证，读不到时回退内置种子；失败重试 3 次，仍失败则外部站点保留旧凭证。
+
+需要在仓库 **Settings → Secrets and variables → Actions** 配置两项：Variables 里的 `TOOLBOX_SEED_URL`（插件站根 URL，脚本自动拼接口路径）和 Secrets 里的 `TOOLBOX_SEED_TOKEN`（值必须与插件站配置 `douyintool_seed_token` 完全一致）。`workflow_dispatch` 与定时共用这套变量；`TOOLBOX_SEED_COUNT` 控制铸几组，默认 3。未配 `TOOLBOX_SEED_URL` 时脚本直接退出，不会误推、也不影响原版刷新。
+
 ### DNSHE 免费域名自动续期
 
 `tool.example.com` 是 DNSHE 的免费二级域名，按年注册。DNSHE 在**到期前 185 天**开放免费续期，API 为：
