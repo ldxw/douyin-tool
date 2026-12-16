@@ -3,6 +3,7 @@ import { signUrl } from './secsdk.js';
 import { DEVICE, webParams } from './device.js';
 import { SEEDS } from '../seeds.js';
 import { LIVE_GUARD } from '../live-guard.js';
+import { normalizeHotList } from './hot.js';
 
 export const WWW = 'https://www.douyin.com';
 export const LIVE = 'https://live.douyin.com';
@@ -836,4 +837,126 @@ export async function fetchLiveMessages(room, cursor = '', internalExt = '') {
     }
   }
   throw lastError instanceof DouyinError ? lastError : new DouyinError('弹幕连接失败', 'LIVE_IM_FAIL', 502);
+}
+
+/* ------------------------------------------------------------------ */
+/* 热榜（热门话题）                                                     */
+/* ------------------------------------------------------------------ */
+
+const HOT_FIELDS = [
+  ['device_platform', 'webapp'],
+  ['aid', '6383'],
+  ['channel', 'channel_pc_web'],
+  ['detail_list', '1'],
+];
+
+/** 老版 billboard 接口：只有 word + hot_value，作为主源的兜底。 */
+async function hotSearchFallback() {
+  const res = await fetch('https://www.iesdouyin.com/web/api/v2/hotsearch/billboard/word/', {
+    headers: {
+      accept: 'application/json, text/plain, */*',
+      'accept-language': 'zh-CN,zh;q=0.9',
+      'user-agent': DEVICE.ua,
+      referer: `${WWW}/`,
+    },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new DouyinError(`热榜兜底接口 HTTP ${res.status}`, 'UPSTREAM_HTTP', 502);
+  const json = await res.json();
+  return Array.isArray(json?.word_list) ? json.word_list : [];
+}
+
+/**
+ * 抖音热榜。主源走站点统一的签名通道（abogus + secsdk），
+ * 主源空/失败时切老版 billboard 接口，两路都空才报错。
+ */
+export async function getHotSearch({ limit = 50, timeout = 9000 } = {}) {
+  let list = [];
+  let activeTime = 0;
+  let primaryError = null;
+
+  try {
+    const json = await signedGet('/aweme/v1/web/hot/search/list/', {
+      fields: HOT_FIELDS,
+      referer: `${WWW}/hot`,
+      timeout,
+      retries: 1,
+    });
+    list = json?.data?.word_list || json?.word_list || [];
+    activeTime = num(json?.data?.active_time ?? json?.active_time);
+  } catch (err) {
+    primaryError = err;
+  }
+
+  if (!list.length) {
+    try {
+      list = await hotSearchFallback();
+    } catch (err) {
+      throw primaryError instanceof DouyinError ? primaryError : err;
+    }
+  }
+  if (!list.length) throw new DouyinError('热榜暂时取不到，稍后再试', 'HOT_UNAVAILABLE', 502);
+
+  const data = normalizeHotList('douyin', list, { activeTime, limit });
+  data.fetched_at = Math.floor(Date.now() / 1000);
+  if (!data.updated_at) {
+    // 兜底源没有 active_time，用条目里最新的事件时间，避免前端显示 1970。
+    data.updated_at = list.reduce((max, item) => Math.max(max, num(item?.event_time)), 0);
+  }
+  return data;
+}
+
+/* ------------------------------------------------------------------ */
+/* 热榜话题 → 代表作品                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 抖音只把「话题 → 代表作品」做在 /hot/{sentence_id} 的服务端渲染里：
+ * 公开接口（hot/search/detail、billboard/aweme）对游客全返回空列表或 404，
+ * 而这个页面在同一份 HTML 里塞了一条 /video/<id>，正是原站点开后的那条作品。
+ * 带一对有效的 __ac_nonce / __ac_signature 才会给完整 SSR（约 900 KB），
+ * 否则只回 72 KB 的空壳。凭证过期时页面会退回空壳，这里按「没有作品」处理，
+ * 由调用方降级到跳原站，不会把过期凭证当成业务错误抛出去。
+ */
+export const HOT_PAGE_SHELL_BYTES = 100_000;
+
+/** 从 /hot 页面 HTML 里取第一条作品 id；扫 indexOf 比正则省 CPU。 */
+export function pickTopicVideoId(html) {
+  const text = String(html || '');
+  let at = text.indexOf('/video/');
+  while (at !== -1) {
+    const tail = text.slice(at + 7, at + 27);
+    const m = /^(\d{15,20})/.exec(tail);
+    if (m) return m[1];
+    at = text.indexOf('/video/', at + 7);
+  }
+  return '';
+}
+
+export async function getHotTopicVideo(sentenceId, { cookie = '', timeout = 12000 } = {}) {
+  const sid = String(sentenceId || '').trim();
+  if (!/^\d{6,20}$/.test(sid)) throw new DouyinError('热点参数不正确', 'BAD_INPUT', 400);
+  const res = await fetch(`${WWW}/hot/${sid}`, {
+    headers: {
+      'user-agent': DEVICE.ua,
+      accept: 'text/html,application/xhtml+xml',
+      'accept-language': 'zh-CN,zh;q=0.9',
+      referer: `${WWW}/hot`,
+      ...(cookie ? { cookie } : {}),
+    },
+    signal: AbortSignal.timeout(timeout),
+    redirect: 'follow',
+  });
+  if (!res.ok) throw new DouyinError(`抖音热点页 HTTP ${res.status}`, 'UPSTREAM_HTTP', 502);
+  const html = await res.text();
+  const awemeId = pickTopicVideoId(html);
+  if (!awemeId) {
+    const expired = html.length < HOT_PAGE_SHELL_BYTES;
+    throw new DouyinError(
+      expired ? '热点页凭证已过期，暂时定位不到作品' : '这条热榜还没有关联作品',
+      expired ? 'HOT_AC_EXPIRED' : 'HOT_TOPIC_EMPTY',
+      404,
+    );
+  }
+  return { sentence_id: sid, aweme_id: awemeId, url: `${WWW}/video/${awemeId}` };
 }

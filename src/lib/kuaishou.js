@@ -205,12 +205,8 @@ async function pageTarget(input, kind) {
   return `${PAGE_HOST}${parsed.pathname}${parsed.search}`;
 }
 
-/** Slice `window.INIT_STATE = {...}` by brace matching; regex would choke on nested scripts. */
-function readInitState(html) {
-  const marker = html.indexOf('window.INIT_STATE');
-  if (marker < 0) return null;
-  const start = html.indexOf('{', marker);
-  if (start < 0) return null;
+/** Slice one JSON object out of `html` starting at `start` (a `{`), by brace matching. */
+function sliceObject(html, start) {
   let depth = 0;
   let inString = false;
   let quote = '';
@@ -233,6 +229,24 @@ function readInitState(html) {
     }
   }
   return null;
+}
+
+/**
+ * `window.INIT_STATE` can appear more than once (the shell ships an empty `{}`
+ * before the real payload), so keep scanning until one parses to data.
+ */
+function readInitState(html) {
+  const marker = 'window.INIT_STATE';
+  let from = 0;
+  for (;;) {
+    const at = html.indexOf(marker, from);
+    if (at < 0) return null;
+    from = at + marker.length;
+    const brace = html.indexOf('{', at);
+    if (brace < 0) return null;
+    const parsed = sliceObject(html, brace);
+    if (parsed && typeof parsed === 'object' && Object.keys(parsed).length) return parsed;
+  }
 }
 
 /** Top-level keys are obfuscated (every char +1) while values stay plain JSON. */
@@ -258,6 +272,29 @@ const firstUrl = (list) => (Array.isArray(list) ? (list[0]?.url || '') : '');
 const num = (v) => (typeof v === 'number' ? v : Number(v) || 0);
 const toHttps = (u) => String(u || '').replace(/^http:\/\//i, 'https://');
 
+/**
+ * 图集的全部图片地址。
+ * 快手把多图放在 `photo.atlas`（少数版本在 `photo.ext_params.atlas`），
+ * 形状为 `{cdn: 'p2.a.yximgs.com', list: ['/ufile/atlas/xxx.jpg', ...]}`；
+ * cdn 可能是字符串或 `[{cdn}]`，list 里可能是纯路径或 `{url}`。
+ * 单图（SINGLE_PICTURE）没有 atlas，只有 `coverUrls`，由调用方兜底。
+ */
+export function kuaishouAtlasImages(photo) {
+  const atlas = photo?.atlas || photo?.ext_params?.atlas;
+  const list = Array.isArray(atlas?.list) ? atlas.list : [];
+  if (!list.length) return [];
+  const rawCdn = Array.isArray(atlas.cdn) ? (atlas.cdn[0]?.cdn || atlas.cdn[0] || '') : (atlas.cdn || '');
+  const base = String(rawCdn).replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  const urls = [];
+  for (const item of list) {
+    const path = typeof item === 'string' ? item : (item?.url || item?.path || '');
+    if (!path) continue;
+    if (/^https?:\/\//i.test(path)) urls.push(toHttps(path));
+    else if (base) urls.push(toHttps(`https://${base}${path.startsWith('/') ? '' : '/'}${path}`));
+  }
+  return urls;
+}
+
 /* ------------------------------------------------------------------ */
 /* Normalizers — output mirrors the Douyin shapes so the UI is shared   */
 /* ------------------------------------------------------------------ */
@@ -280,6 +317,13 @@ function normalizePhoto(photo) {
       watermark: false,
     }))
     : [];
+
+  const atlas = hasVideo ? null : (photo.atlas || photo.ext_params?.atlas || null);
+  const atlasURLs = atlas ? kuaishouAtlasImages(photo) : [];
+  const imageSizes = Array.isArray(atlas?.size) ? atlas.size : [];
+  const imageUrls = hasVideo
+    ? []
+    : (atlasURLs.length ? atlasURLs : [toHttps(firstUrl(photo.coverUrls))].filter(Boolean));
 
   return {
     platform: 'kuaishou',
@@ -305,7 +349,7 @@ function normalizePhoto(photo) {
       play: num(photo.viewCount),
     },
     cover: {
-      url: toHttps(firstUrl(photo.coverUrls)),
+      url: toHttps(firstUrl(photo.coverUrls)) || imageUrls[0] || '',
       width,
       height,
     },
@@ -325,11 +369,11 @@ function normalizePhoto(photo) {
       qualities,
       default_url: qualities[0]?.url || '',
     },
-    images: hasVideo ? [] : (photo.coverUrls || []).slice(0, 1).map((img) => ({
-      url: toHttps(img.url),
-      download_url: toHttps(img.url),
-      width,
-      height,
+    images: imageUrls.map((url, i) => ({
+      url,
+      download_url: url,
+      width: num(imageSizes[i]?.w) || width,
+      height: num(imageSizes[i]?.h) || height,
     })),
   };
 }

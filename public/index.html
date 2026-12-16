@@ -31,8 +31,8 @@
   <link rel="apple-touch-icon" href="/favicon.svg">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="preconnect" href="https://www.iesdouyin.com" crossorigin>
-  <script src="/theme.js?v=1.3.5"></script>
-  <link rel="stylesheet" href="/styles.css?v=1.3.5">
+  <script src="/theme.js?v=1.7.0"></script>
+  <link rel="stylesheet" href="/styles.css?v=1.7.0">
   <script type="application/ld+json" id="ld-json">
   {
     "@context": "https://schema.org",
@@ -119,9 +119,10 @@
     </a>
 
     <nav class="tabs" role="tablist" aria-label="功能">
-      <button class="tab active" id="tab-parse" data-tab="parse" type="button" role="tab" aria-selected="true" aria-controls="view-parse" tabindex="0">作品解析</button>
-      <button class="tab" id="tab-user" data-tab="user" type="button" role="tab" aria-selected="false" aria-controls="view-user" tabindex="-1">账号作品</button>
-      <button class="tab" id="tab-live" data-tab="live" type="button" role="tab" aria-selected="false" aria-controls="view-live" tabindex="-1">直播 / 弹幕</button>
+      <button class="tab active" id="tab-parse" data-tab="parse" type="button" role="tab" aria-selected="true" aria-controls="view-parse" tabindex="0">作品</button>
+      <button class="tab" id="tab-user" data-tab="user" type="button" role="tab" aria-selected="false" aria-controls="view-user" tabindex="-1">主页</button>
+      <button class="tab" id="tab-live" data-tab="live" type="button" role="tab" aria-selected="false" aria-controls="view-live" tabindex="-1">直播</button>
+      <button class="tab" id="tab-hot" data-tab="hot" type="button" role="tab" aria-selected="false" aria-controls="view-hot" tabindex="-1">热榜</button>
     </nav>
 
     <div class="top-actions">
@@ -141,8 +142,7 @@
   <!-- ============ 作品解析 ============ -->
   <section id="view-parse" class="view active" role="tabpanel" aria-labelledby="tab-parse">
     <div class="hero">
-      <div class="hero-kicker"><span class="pulse"></span> 复制链接，粘贴即解析</div>
-      <h1 id="parse-title">抖音 / 快手，<span class="grad">一键解析</span>！</h1>
+      <h1 id="parse-title">抖音 / 快手，<span class="grad">一键解析！</span></h1>
       <p class="hero-sub">粘贴抖音或快手的分享口令与链接，一键拿到视频 / 图文、评论区、账号主页和直播间。媒体全程直连平台 CDN；快手已支持作品、评论与回复、账号首屏、直播画面与在线人数。</p>
     </div>
 
@@ -251,6 +251,33 @@
     <div id="live-result" class="live-area" aria-live="polite"></div>
   </section>
 
+  <!-- ============ 热榜 ============ -->
+  <section id="view-hot" class="view" role="tabpanel" aria-labelledby="tab-hot">
+    <div class="section-head">
+      <div>
+        <h2>平台热榜</h2>
+        <p>抖音热门话题榜，5 分钟更新一次。点任意一条，站点会去定位这条热点的代表作品，直接落到「作品」里解析；定位不到时跳抖音原站。快手热榜需要登录票据，暂未开放。</p>
+      </div>
+    </div>
+
+    <div class="hot-bar">
+      <span class="hot-plat">抖音 · 热搜榜</span>
+      <div class="hot-meta">
+        <span id="hot-time">正在加载…</span>
+        <button class="icon-btn hot-refresh" id="hot-refresh" type="button" aria-label="刷新热榜" title="刷新热榜">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4.5V9h-4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <p class="hot-stale" id="hot-stale" hidden>上游限流，这是最近一次成功的榜单</p>
+
+    <div class="card hot-card">
+      <ol class="hot-list" id="hot-list" role="list" aria-busy="false"></ol>
+      <div class="hot-foot">数据来自抖音公开接口，仅展示话题与热度值，不含任何用户信息。</div>
+    </div>
+  </section>
+
   <section class="about-site" aria-labelledby="about-title">
     <div class="about-head">
       <p class="about-eyebrow">小窝工具箱 · dk-toolc.aixlin.de</p>
@@ -274,11 +301,7 @@
   </footer>
 </main>
 
-<div id="download-progress" class="download-progress" hidden role="status" aria-live="polite">
-  <div class="dp-head"><span class="dp-name" id="dp-name">准备下载…</span><span class="dp-pct" id="dp-pct"></span></div>
-  <div class="dp-track"><div class="dp-bar" id="dp-bar"></div></div>
-  <div class="dp-meta" id="dp-meta">连接抖音 CDN…</div>
-</div>
+<div id="download-stack" class="dl-stack" hidden role="region" aria-live="polite" aria-label="下载进度"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <div id="modal" class="modal" hidden>
   <div class="modal-mask" data-close-modal></div>
@@ -288,6 +311,6 @@
   </div>
 </div>
 
-<script type="module" src="/app.js?v=1.3.5"></script>
+<script type="module" src="/app.js?v=1.7.0"></script>
 </body>
 </html>

@@ -9,11 +9,12 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# 文件名带 ?v= 指纹（lint 强制版本戳一致），内容一变 URL 就变，可以放心长缓存。
 /styles.css
-  Cache-Control: public, max-age=300
+  Cache-Control: public, max-age=31536000, immutable
 
 /app.js
-  Cache-Control: public, max-age=300
+  Cache-Control: public, max-age=31536000, immutable
 
 /site-config-client.js
   Cache-Control: public, max-age=300
@@ -23,4 +24,3 @@
 
 /
   Cache-Control: public, max-age=60
-  Link: </styles.css>; rel=preload; as=style, </app.js>; rel=modulepreload

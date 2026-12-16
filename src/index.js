@@ -26,6 +26,11 @@ const api = createApi({
 });
 
 export default {
+  /** 5 分钟一次预热热榜，用户请求永远命中缓存。 */
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(api.warmHot(env).catch(() => null));
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const config = runtimeSiteConfig(env);

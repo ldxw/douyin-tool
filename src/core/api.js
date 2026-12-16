@@ -9,14 +9,14 @@
 import {
   DouyinError, resolveShare, getAweme, getComments, getReplies,
   resolveUser, getProfile, getUserPosts, getLiveRoom, fetchLiveMessages,
-  resolveVideoCdn, seedHealth,
+  resolveVideoCdn, seedHealth, getHotSearch, getHotTopicVideo,
 } from '../lib/douyin.js';
 import { decodeLiveResponse } from '../lib/proto.js';
 import {
   resolveKuaishou, parseKuaishouUrl, getKuaishouPhoto, getKuaishouUser, getKuaishouLive,
   getKuaishouComments, getKuaishouReplies,
 } from '../lib/kuaishou.js';
-import { SEEDS } from '../seeds.js';
+import { SEEDS, HOT_AC } from '../seeds.js';
 import { publicSiteConfig } from '../site-config.js';
 
 const SECURITY = {
@@ -150,7 +150,19 @@ const READ_ROUTES = new Set([
   '/api/health', '/api/site-config', '/api/aweme', '/api/comments', '/api/replies',
   '/api/user', '/api/user/posts', '/api/live', '/api/live/messages', '/api/video-url',
   '/api/ks/photo', '/api/ks/user', '/api/ks/live', '/api/ks/comments', '/api/ks/replies',
+  '/api/hot', '/api/hot/topic',
 ]);
+
+/* 热榜：5 分钟边缘缓存 + 一天内的 LKG 快照，上游抖动时降级不报错 */
+const HOT_PLATFORMS = new Set(['douyin']);
+const HOT_KEY = (platform) => `hot:${platform}:v1`;
+const HOT_LAST = (platform) => `hot:${platform}:last`;
+const HOT_TTL = 300;
+const HOT_LAST_TTL = 86_400;
+const HOT_FRESH_GAP = 60;
+
+/** 把种子里的 ac 对拼成 Cookie 头；凭证缺失时返回空串，上游照常返回空壳。 */
+const acCookie = (ac) => (ac?.nonce && ac?.signature ? `__ac_nonce=${ac.nonce}; __ac_signature=${ac.signature}` : '');
 
 const KUAISHOU_HINT = /kuaishou\.com|gifshow\.com|chenzhongtech\.com/i;
 
@@ -200,6 +212,38 @@ export function createApi({ cache, clientIp }) {
 
     /** Warm the edge cache in the background (prefetch / warm-up paths). */
     const cacheWarm = (key, ttl, producer) => background(cached(key, ttl, producer));
+
+    /** 抓一次热榜并顺手留一份一天有效的 LKG 快照，供上游抖动时降级。 */
+    async function produceHot(platform) {
+      const payload = await getHotSearch();
+      background(cached(HOT_LAST(platform), HOT_LAST_TTL, async () => payload));
+      return payload;
+    }
+
+    /** 取热榜：命中缓存直接返回；上游失败就回退到最近一次成功的快照。 */
+    async function loadHot(platform, fresh) {
+      try {
+        if (!fresh) {
+          return { ...(await cached(HOT_KEY(platform), HOT_TTL, () => produceHot(platform))), stale: false };
+        }
+        // 手动刷新：拿最新的同时把缓存一起刷新，别让下一次请求又读到旧榜。
+        const payload = await produceHot(platform);
+        background(cached(HOT_KEY(platform), HOT_TTL, async () => payload));
+        return { ...payload, stale: false };
+      } catch (err) {
+        const last = await cachePeek(HOT_LAST(platform));
+        if (last) return { ...last, stale: true };
+        throw err;
+      }
+    }
+
+    /** fresh=1 手动刷新，按 IP 限到 60 秒一次；标记写进缓存而非内存。 */
+    async function allowHotRefresh(ip) {
+      const key = `hot:fresh:${ip}`;
+      if ((await cachePeek(key)) !== null) return false;
+      background(cache.write(key, '1', HOT_FRESH_GAP));
+      return true;
+    }
 
     /** Resolve a parse result into its full payload; mirrors the per-type routes. */
     async function loadParsed(parsed) {
@@ -399,6 +443,35 @@ export function createApi({ cache, clientIp }) {
       return json(data);
     }
 
+    if (path === '/api/hot') {
+      const platform = (url.searchParams.get('platform') || 'douyin').toLowerCase();
+      if (!HOT_PLATFORMS.has(platform)) {
+        return json({ error: '这个平台的热榜还在接入', code: 'PLATFORM_NOT_READY' }, 400);
+      }
+      const wantsFresh = url.searchParams.get('fresh') === '1';
+      if (wantsFresh && !(await allowHotRefresh(clientIp(request) || 'local'))) {
+        return json({ error: '刚刷新过，60 秒后再试', code: 'FRESH_RATE_LIMITED' }, 429, { 'retry-after': '60' });
+      }
+      const data = await loadHot(platform, wantsFresh);
+      return json(data, 200, {
+        'cache-control': 'public, max-age=120, s-maxage=300',
+        'x-hot-stale': data.stale ? '1' : '0',
+      });
+    }
+
+    if (path === '/api/hot/topic') {
+      const sid = (url.searchParams.get('sentence_id') || '').trim();
+      if (!/^\d{6,20}$/.test(sid)) return json({ error: '热点参数不正确' }, 400);
+      // 热点一天内几乎不变，映射缓存半小时；换榜后最坏多等一次上游。
+      const mapping = await readThrough(`hot:topic:${sid}`, 1800, () => getHotTopicVideo(sid, {
+        cookie: config?.HOT_AC_COOKIE || acCookie(HOT_AC),
+      }));
+      // 顺手把作品详情一起带上：前端点进去就不用再打一次 /api/aweme。
+      const data = await readThrough(`aweme:v2:${mapping.aweme_id}`, 600, () => getAweme(mapping.aweme_id))
+        .catch(() => null);
+      return json({ ...mapping, data }, 200, { 'cache-control': 'public, max-age=300, s-maxage=1800' });
+    }
+
     return json({ error: 'Not Found' }, 404);
   }
 
@@ -410,5 +483,35 @@ export function createApi({ cache, clientIp }) {
     return errorResponse(err);
   }
 
-  return { handleApi, handleError };
+  /**
+   * Cron prewarm: refresh the hot list cache and the top topics' representative
+   * videos. Uses the same cache keys as the request path so users land on warm
+   * entries. Safe to call from any runtime's scheduled handler.
+   */
+  async function warmHot(env = {}) {
+    const background = (task) => Promise.resolve(task).catch(() => null);
+    const cached = async (key, ttl, producer) => {
+      let hit = null;
+      try { hit = await cache.read(key); } catch { hit = null; }
+      if (hit !== null && hit !== undefined) return hit;
+      const data = await producer();
+      background(cache.write(key, data, ttl));
+      return data;
+    };
+    const readThrough = (key, ttl, producer) => cached(keyOf(key), ttl, producer);
+    const cookie = env.HOT_AC_COOKIE || acCookie(HOT_AC);
+    const hot = await cached(HOT_KEY('douyin'), HOT_TTL, async () => {
+      const payload = await getHotSearch();
+      background(cached(HOT_LAST('douyin'), HOT_LAST_TTL, async () => payload));
+      return payload;
+    });
+    for (const item of (hot?.items || []).slice(0, 3)) {
+      const sid = String(item?.meta?.id || '');
+      if (!/^\d{6,20}$/.test(sid)) continue;
+      background(readThrough(`hot:topic:${sid}`, 1800, () => getHotTopicVideo(sid, { cookie })));
+    }
+    return hot;
+  }
+
+  return { handleApi, handleError, warmHot };
 }

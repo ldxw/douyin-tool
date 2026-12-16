@@ -1,7 +1,7 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.3.5';
+} from './site-config-client.js?v=1.7.0';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -29,6 +29,9 @@ const state = {
   liveErrors: 0,
   hls: null,
   liveQuality: '',
+  hot: null,
+  hotAt: 0,
+  hotTask: null,
   lastParseText: '',
   userQuery: '',
   historyModalType: '',
@@ -237,6 +240,12 @@ function awemeFileBase(a) {
     .trim();
   return safeFileName(clampText(title, 80) || `douyin-${a?.id || 'media'}`, 'douyin-media');
 }
+/** 图片扩展名跟直链走：快手图集是 webp，硬编码 .jpg 会让下载下来的文件打不开。 */
+const IMG_EXT_RE = /\.(webp|png|gif|jpe?g)(?:[?#]|$)/i;
+function imageFileName(base, url, index) {
+  const ext = (IMG_EXT_RE.exec(url || '')?.[1] || 'jpg').toLowerCase().replace('jpeg', 'jpg');
+  return `${base}-${index + 1}.${ext}`;
+}
 function qualityFileName(base, q) {
   const res = String(q?.resolution || '').replace(/\s+/g, '');
   const suffix = res ? (/p$/i.test(res) ? res : `${res}p`) : 'video';
@@ -250,7 +259,8 @@ function downloadButtonStart(btn) {
     btn.dataset.dlDisabled = btn.disabled ? '1' : '0';
   }
   btn.dataset.dlDisabled = btn.disabled ? '1' : '0';
-  btn.disabled = true;
+  // 不锁按钮：并行下载已经是常态，锁住按钮等于"下着这个就不能点下一个"。
+  // 每次点击都是一个独立任务、独立进度卡，重复点多只是多一张卡。
   btn.classList.add('is-loading');
   if (compact) {
     // Keep the round icon button's geometry; the global progress card
@@ -283,131 +293,288 @@ function fmtBytes(n) {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
-let downloadProgressHideTimer = null;
-function downloadProgressShow(name, stage = '连接平台 CDN…') {
-  const panel = $('#download-progress');
-  if (!panel) return;
-  clearTimeout(downloadProgressHideTimer);
-  panel.hidden = false;
-  panel.classList.add('indeterminate');
-  panel.classList.add('show');
-  $('#dp-name').textContent = `正在下载：${name}`;
-  $('#dp-pct').textContent = '';
-  $('#dp-meta').textContent = stage;
-  $('#dp-bar').style.width = '0%';
-  requestAnimationFrame(() => panel.classList.add('show'));
-}
-function downloadProgressSet(received, total) {
-  const panel = $('#download-progress');
-  if (!panel || panel.hidden) return;
-  const bar = $('#dp-bar');
-  const pct = total ? Math.min(100, Math.round(received / total * 100)) : null;
-  panel.classList.toggle('indeterminate', pct === null);
-  bar.style.width = pct === null ? '' : `${pct}%`;
-  $('#dp-pct').textContent = pct === null ? '' : `${pct}%`;
-  const large = total > 120 * 1024 * 1024;
-  $('#dp-meta').textContent = total
-    ? `${fmtBytes(received)} / ${fmtBytes(total)}${large ? ' · 大文件需缓存完成后保存' : ''}`
-    : `已接收 ${fmtBytes(received)}`;
-}
-function downloadProgressFinish(ok, message = '') {
-  const panel = $('#download-progress');
-  if (!panel) return;
-  if (!ok) {
-    panel.classList.remove('show');
-    panel.hidden = true;
-    return;
+/* ============================================================
+   Downloads: several jobs run at the same time, each with its own
+   card (name / bar / 暂停 / 取消). Up to DL_MAX_ACTIVE pull bytes in
+   parallel; the rest sit in the queue so one file can't starve the
+   others and the pipe stays reasonable.
+   ============================================================ */
+const DL_MAX_ACTIVE = 3;
+const DL_IDLE_ABORT = 30000;
+const dlJobs = [];
+let dlSeq = 0;
+
+const dlStackEl = () => $('#download-stack');
+const dlActiveCount = () => dlJobs.filter((j) => j.status === 'active').length;
+
+function dlPump() {
+  for (const job of dlJobs) {
+    if (dlActiveCount() >= DL_MAX_ACTIVE) return;
+    if (job.status !== 'queued') continue;
+    job.status = 'active';
+    if (job.els) job.els.meta.textContent = '连接平台 CDN…';
+    dlSyncJobCard(job);
+    job.start?.();
   }
-  panel.classList.remove('indeterminate');
-  $('#dp-bar').style.width = '100%';
-  $('#dp-pct').textContent = '100%';
-  $('#dp-meta').textContent = message || '已开始保存';
-  downloadProgressHideTimer = setTimeout(() => {
-    panel.classList.remove('show');
-    panel.hidden = true;
-  }, 1800);
 }
-async function downloadMedia(url, filename, btn = null, { quiet = false, resolve = null, stage = '' } = {}) {
+
+function dlCreateJob(name, { canPause = true, btn = null } = {}) {
+  const job = {
+    id: ++dlSeq, name, canPause, btn,
+    status: 'queued', received: 0, total: 0,
+    paused: false, canceled: false,
+    controller: new AbortController(), resume: null, els: null, start: null,
+  };
+  job.slot = new Promise((res) => { job.start = res; });
+  let idle = null;
+  job.armIdle = () => { clearTimeout(idle); idle = setTimeout(() => job.controller.abort(), DL_IDLE_ABORT); };
+  job.clearIdle = () => { clearTimeout(idle); idle = null; };
+
+  const stack = dlStackEl();
+  if (stack) {
+    const el = document.createElement('div');
+    el.className = 'dl-card';
+    el.dataset.job = String(job.id);
+    el.innerHTML = `
+      <div class="dl-head"><span class="dl-name"></span><span class="dl-pct"></span></div>
+      <div class="dl-track"><div class="dl-bar"></div></div>
+      <div class="dl-foot">
+        <span class="dl-meta">排队中…</span>
+        <span class="dl-actions">
+          <button class="dl-btn" type="button" data-dl-pause hidden>暂停</button>
+          <button class="dl-btn dl-btn-ghost" type="button" data-dl-cancel>取消</button>
+        </span>
+      </div>`;
+    job.els = {
+      root: el,
+      name: el.querySelector('.dl-name'),
+      pct: el.querySelector('.dl-pct'),
+      bar: el.querySelector('.dl-bar'),
+      meta: el.querySelector('.dl-meta'),
+      pause: el.querySelector('[data-dl-pause]'),
+      cancel: el.querySelector('[data-dl-cancel]'),
+    };
+    job.els.name.textContent = name;
+    job.els.pause.addEventListener('click', () => dlTogglePause(job));
+    job.els.cancel.addEventListener('click', () => dlCancelJob(job));
+    stack.hidden = false;
+    stack.appendChild(el);
+  }
+  dlJobs.push(job);
+  dlSyncJobCard(job);
+  dlPump();
+  return job;
+}
+
+function dlSyncJobCard(job) {
+  const el = job.els;
+  if (!el) return;
+  const queued = job.status === 'queued';
+  el.root.classList.toggle('is-queued', queued);
+  el.root.classList.toggle('is-paused', !!job.paused && !queued);
+  el.pause.hidden = queued || !job.canPause;
+  el.pause.textContent = job.paused ? '继续' : '暂停';
+  if (queued) el.meta.textContent = '排队中 · 前面还有任务在下载';
+}
+
+function dlTogglePause(job) {
+  if (!job || !job.canPause || job.canceled || job.status !== 'active') return;
+  job.paused = !job.paused;
+  if (job.paused) {
+    // A paused download must not trip the idle abort: the browser stopped
+    // asking for bytes, which looks exactly like a dead connection.
+    job.clearIdle();
+    const pct = job.total ? Math.round(job.received / job.total * 100) : null;
+    job.els.meta.textContent = `${pct === null ? '' : `${pct}% · `}${fmtBytes(job.received)} · 已暂停，点「继续」接着下`;
+  } else {
+    dlProgress(job, job.received, job.total);
+    job.armIdle();
+    const wake = job.resume;
+    job.resume = null;
+    wake?.();
+  }
+  dlSyncJobCard(job);
+}
+
+function dlCancelJob(job) {
+  if (!job || job.status === 'done') return;
+  job.canceled = true;
+  const wake = job.resume;
+  job.resume = null;
+  wake?.();
+  job.controller.abort();
+  // A queued job never reaches the fetch, so it has to be dropped here.
+  if (job.status === 'queued') dlDropJob(job, { message: '已取消' });
+}
+
+/** Retire a job: keep the card for a beat (so the result is readable), then remove. */
+function dlDropJob(job, { message = '', ok = true, delay = 0 } = {}) {
+  if (!job || job.status === 'done') return;
+  job.status = 'done';
+  job.clearIdle();
+  if (job.els) {
+    job.els.root.classList.add('is-done');
+    job.els.root.classList.toggle('is-error', !ok);
+    if (message) job.els.meta.textContent = message;
+    job.els.pause.hidden = true;
+    job.els.cancel.hidden = true;
+  }
+  dlPump(); // the slot is free right away, don't wait for the animation
+  const drop = () => {
+    const i = dlJobs.indexOf(job);
+    if (i >= 0) dlJobs.splice(i, 1);
+    job.els?.root.remove();
+    const stack = dlStackEl();
+    if (stack && !dlJobs.length) stack.hidden = true;
+  };
+  if (delay) setTimeout(drop, delay);
+  else drop();
+}
+
+function dlProgress(job, received, total) {
+  job.received = received;
+  job.total = total;
+  const el = job.els;
+  if (!el) return;
+  const pct = total ? Math.min(100, Math.round(received / total * 100)) : null;
+  el.root.classList.toggle('is-indeterminate', pct === null);
+  el.bar.style.width = pct === null ? '' : `${pct}%`;
+  el.pct.textContent = pct === null ? '' : `${pct}%`;
+  const large = total > 120 * 1024 * 1024;
+  el.meta.textContent = job.paused
+    ? `${pct === null ? '' : `${pct}% · `}${fmtBytes(received)} · 已暂停，点「继续」接着下`
+    : total
+      ? `${fmtBytes(received)} / ${fmtBytes(total)}${large ? ' · 大文件需缓存完成后保存' : ''}`
+      : `已接收 ${fmtBytes(received)}`;
+  if (job.btn) downloadButtonProgress(job.btn, pct);
+}
+
+function dlSaveBlob(blob, filename) {
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 8000);
+}
+
+/** Stream one URL into memory, honouring this job's pause / cancel. */
+async function dlFetch(job, source, stage = '') {
+  if (stage) job.els.meta.textContent = stage;
+  job.armIdle();
+  const res = await fetch(source, { mode: 'cors', credentials: 'omit', cache: 'no-store', signal: job.controller.signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const total = Number(res.headers.get('content-length') || 0);
+  const type = res.headers.get('content-type') || 'application/octet-stream';
+  dlProgress(job, 0, total);
+  job.armIdle();
+  if (!res.body?.getReader) {
+    const blob = await res.blob();
+    dlProgress(job, blob.size, blob.size);
+    return blob;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let received = 0;
+  let last = 0;
+  for (;;) {
+    if (job.canceled) throw new DOMException('canceled', 'AbortError');
+    // Pausing just stops pulling: the stream applies backpressure and the
+    // network settles instead of buffering the whole file in memory.
+    if (job.paused) {
+      job.clearIdle();
+      await new Promise((wake) => { job.resume = wake; });
+      job.armIdle();
+    }
+    const { done, value } = await reader.read();
+    job.armIdle();
+    if (done) break;
+    if (value?.length) {
+      chunks.push(value);
+      received += value.length;
+      if (performance.now() - last > 240) {
+        dlProgress(job, received, total);
+        last = performance.now();
+      }
+    }
+  }
+  const blob = new Blob(chunks, { type });
+  dlProgress(job, total || blob.size, total || blob.size);
+  return blob;
+}
+
+async function downloadMedia(url, filename, btn = null, { quiet = false, resolve = null, stage = '', pauseable = null, label = '' } = {}) {
   if (!url && !resolve) { toast('没有可用的下载地址', 'err'); return false; }
   const target = safeFileName(filename, 'douyin-media');
+  // A 300 KB image finishes before a pause could ever matter; only long media
+  // streams get the control.
+  const canPause = pauseable === null ? !/\.(jpe?g|png|webp|gif|avif)$/i.test(target) : pauseable;
+  // 画质前缀只在名字里出现一次：文件名本身带 -1080p / -576p / -video 尾巴，剥掉再拼
+  const shown = label ? `${label} · ${target.replace(/-(?:\d{3,4}p|video)\.mp4$/i, '')}.mp4` : target;
+  const job = dlCreateJob(shown, { canPause, btn });
+  await job.slot;
   downloadButtonStart(btn);
-  downloadProgressShow(target, stage || (resolve ? '解析视频直链…' : undefined));
-  // Abort only when the CDN stops sending data for a while; a slow but alive
-  // download of a large video should not be cut off by a total-time limit.
-  const controller = new AbortController();
-  let idleTimer = setTimeout(() => controller.abort(), 30000);
-  const touch = () => {
-    clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => controller.abort(), 30000);
-  };
   try {
     const source = resolve ? await resolve() : url;
-    const res = await fetch(source, { mode: 'cors', credentials: 'omit', cache: 'no-store', signal: controller.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const total = Number(res.headers.get('content-length') || 0);
-    const type = res.headers.get('content-type') || 'application/octet-stream';
-    downloadProgressSet(0, total);
-    touch();
-    let blob;
-    if (res.body?.getReader) {
-      const reader = res.body.getReader();
-      const chunks = [];
-      let received = 0;
-      let last = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        touch();
-        if (done) break;
-        if (value?.length) {
-          chunks.push(value);
-          received += value.length;
-          if (performance.now() - last > 240) {
-            if (total) downloadButtonProgress(btn, Math.round(received / total * 100));
-            downloadProgressSet(received, total);
-            last = performance.now();
-          }
-        }
-      }
-      blob = new Blob(chunks, { type });
-    } else {
-      blob = await res.blob();
-    }
+    const blob = await dlFetch(job, source, stage || '连接平台 CDN…');
     if (!blob.size) throw new Error('文件为空');
-    downloadProgressSet(total || blob.size, total || blob.size);
-    const objectUrl = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = objectUrl;
-    a.download = target;
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 8000);
-    downloadProgressFinish(true, '已开始保存到本地');
+    dlSaveBlob(blob, target);
+    dlDropJob(job, { message: '已保存到本地', delay: 1600 });
     return true;
   } catch (err) {
-    downloadProgressFinish(false);
+    if (job.canceled) {
+      dlDropJob(job, { message: '已取消' });
+      if (!quiet) toast('已取消下载', 'ok');
+      return false;
+    }
     const message = err?.name === 'AbortError' ? '下载超时（30 秒无数据），请重试' : err.message;
+    dlDropJob(job, { ok: false, message: `失败：${message}`, delay: 2600 });
     if (!quiet) toast(`下载失败：${message}`, 'err');
     return false;
   } finally {
-    clearTimeout(idleTimer);
+    job.clearIdle();
     downloadButtonEnd(btn);
   }
 }
+
 async function downloadMany(urls, baseName = 'douyin', btn = null) {
   const list = (urls || []).filter(Boolean);
   if (!list.length) { toast('没有可下载的图片', 'err'); return; }
+  // One card for the whole batch: 8 images are 8 transfers, not 8 jobs.
+  const job = dlCreateJob(`${list.length} 张图片`, { canPause: true, btn });
+  await job.slot;
   let ok = 0;
-  for (let i = 0; i < list.length; i++) {
-    const okOne = await downloadMedia(list[i], `${baseName}-${i + 1}.jpg`, btn, { quiet: true });
-    if (okOne) ok += 1;
-    if (i < list.length - 1) await new Promise((resolve) => setTimeout(resolve, 420));
+  let tried = 0;
+  try {
+    for (let i = 0; i < list.length; i++) {
+      if (job.canceled) break;
+      tried = i + 1;
+      job.els.name.textContent = `下载图片 ${i + 1}/${list.length}`;
+      try {
+        const blob = await dlFetch(job, list[i], `第 ${i + 1} 张 · 连接 CDN…`);
+        if (!blob.size) throw new Error('文件为空');
+        dlSaveBlob(blob, imageFileName(baseName, list[i], i));
+        ok += 1;
+      } catch (err) {
+        if (job.canceled) break;
+        // A single bad image shouldn't sink the batch; keep going.
+      }
+      if (i < list.length - 1) await new Promise((r) => setTimeout(r, 420));
+    }
+  } finally {
+    job.clearIdle();
   }
-  if (ok) {
-    downloadProgressFinish(true, `已开始保存 ${ok} 张图片${ok < list.length ? `，${list.length - ok} 张失败` : ''}`);
-  } else {
-    downloadProgressFinish(false);
+  if (job.canceled) {
+    dlDropJob(job, { message: '已取消' });
+    toast(`已取消，剩余 ${Math.max(0, list.length - tried + 1)} 张未下载`, 'ok');
+    return;
+  }
+  if (ok) dlDropJob(job, { message: `已保存 ${ok} 张${ok < list.length ? `，${list.length - ok} 张失败` : ''}`, delay: 1800 });
+  else {
+    dlDropJob(job, { ok: false, message: '图片下载失败', delay: 2600 });
     toast('图片下载失败', 'err');
   }
 }
@@ -665,6 +832,14 @@ let topbarLastY = window.scrollY;
 let topbarTravel = 0;
 let topbarDirection = 0;
 let topbarTicking = false;
+/** 顶栏是 sticky 的，高度会被锚点跳转压在下面；把它量出来写进 --topbar-h。 */
+function syncTopbarHeight() {
+  const bar = $('.topbar');
+  if (!bar) return;
+  const h = Math.round(bar.getBoundingClientRect().height);
+  if (h > 0) document.documentElement.style.setProperty('--topbar-h', `${h}px`);
+}
+
 function setTopbarHidden(hidden) {
   const bar = $('.topbar');
   if (!bar) return;
@@ -712,7 +887,14 @@ window.addEventListener('scroll', onTopbarScroll, { passive: true });
 window.addEventListener('resize', () => {
   if (!mobileTopbarQuery.matches) setTopbarHidden(false);
   resetTopbarScrollState();
+  syncTopbarHeight();
 });
+// 移动端 Tab 折行、系统字体变化都会改高度，量一次不够稳。
+if (window.ResizeObserver) {
+  const bar = $('.topbar');
+  if (bar) new ResizeObserver(syncTopbarHeight).observe(bar);
+}
+document.fonts?.ready.then(syncTopbarHeight).catch(() => {});
 document.addEventListener('focusin', (e) => {
   if (!mobileTopbarQuery.matches || !e.target?.matches?.('input, textarea, select')) return;
   setTopbarHidden(false);
@@ -720,7 +902,7 @@ document.addEventListener('focusin', (e) => {
 });
 
 /* ================= view / theme ================= */
-const VIEW_TITLES = { parse: '作品解析', user: '账号作品', live: '直播 / 弹幕' };
+const VIEW_TITLES = { parse: '作品解析', user: '账号作品', live: '直播 / 弹幕', hot: '平台热榜' };
 function switchView(name, { focus = false } = {}) {
   if (!VIEW_TITLES[name]) name = 'parse';
   state.view = name;
@@ -744,10 +926,216 @@ function switchView(name, { focus = false } = {}) {
     scheduleLive(800);
   }
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (name === 'hot') ensureHot();
   if (focus) {
-    const input = name === 'parse' ? $('#parse-input') : name === 'user' ? $('#user-input') : $('#live-input');
+    const input = name === 'parse' ? $('#parse-input') : name === 'user' ? $('#user-input') : name === 'live' ? $('#live-input') : null;
     setTimeout(() => input?.focus(), 120);
   }
+}
+
+
+/* ================= 热榜 ================= */
+const HOT_CACHE_KEY = 'hot:douyin:v1';
+const HOT_CACHE_TTL = 10 * 60 * 1000;
+
+/** 热度值缩写：1204.3万 / 1.2亿；小于一万给原值。 */
+function hotValue(n) {
+  const v = Number(n) || 0;
+  if (!v) return '';
+  if (v >= 1e8) return `${(v / 1e8).toFixed(1).replace(/\.0$/, '')}亿`;
+  if (v >= 1e4) return `${(v / 1e4).toFixed(1).replace(/\.0$/, '')}万`;
+  return String(v);
+}
+
+function hotClock(ts) {
+  const seconds = Number(ts) || 0;
+  if (!seconds) return '';
+  const d = new Date(seconds * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `更新于 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function readHotCache() {
+  try {
+    const raw = sessionStorage.getItem(HOT_CACHE_KEY);
+    if (!raw) return null;
+    const { at, data } = JSON.parse(raw);
+    if (!data?.items?.length || Date.now() - at > HOT_CACHE_TTL) return null;
+    state.hotAt = at;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function writeHotCache(data) {
+  try { sessionStorage.setItem(HOT_CACHE_KEY, JSON.stringify({ at: state.hotAt, data })); } catch { /* quota */ }
+}
+
+function renderHotSkeleton(rows = 8) {
+  const list = $('#hot-list');
+  if (!list) return;
+  list.innerHTML = Array.from({ length: rows }, () => '<li class="hot-item hot-sk" aria-hidden="true"><span class="hot-no"></span><span class="hot-main"><span class="hot-sk-line"></span></span></li>').join('');
+}
+
+function renderHot() {
+  const list = $('#hot-list');
+  if (!list) return;
+  const data = state.hot;
+  const items = data?.items || [];
+  if (!items.length) {
+    list.innerHTML = `<li class="hot-empty">${esc(data?.error || '榜单暂时取不到，稍后再试')}
+      ${state.hotTask ? '' : '<div style="margin-top:14px"><button class="btn ghost small" type="button" data-hot-retry>重新加载</button></div>'}
+    </li>`;
+  } else {
+    list.innerHTML = items.map((it) => {
+      const top = it.rank <= 3 ? it.rank : 0;
+      return `<li class="hot-item" data-top="${top}" data-hot-sid="${esc(it.meta?.id || '')}" data-hot-word="${esc(it.title)}">
+        <span class="hot-no">${top ? `<span class="hot-badge">${top}</span>` : it.rank}</span>
+        <a class="hot-main" href="${esc(it.url || 'https://www.douyin.com/hot')}" target="_blank" rel="noopener noreferrer" title="点开在站内解析这条热点的代表作品">
+          <span class="hot-title">${esc(it.title)}</span>${it.hot_label ? `<span class="hot-tag">${esc(it.hot_label)}</span>` : ''}
+        </a>
+        <span class="hot-heat">${hotValue(it.hot_value)}</span>
+        <button class="icon-btn hot-copy" type="button" data-hot-copy="${esc(it.title)}" aria-label="复制关键词：${esc(it.title)}" title="复制关键词">${ICON.copy}</button>
+      </li>`;
+    }).join('');
+  }
+  const time = $('#hot-time');
+  if (time) {
+    if (state.hotTask) time.textContent = '加载中…';
+    else if (!items.length) time.textContent = '加载失败，点右上角刷新';
+    else time.textContent = hotClock(data?.fetched_at || data?.updated_at) || '刚刚更新';
+  }
+  list.setAttribute('aria-busy', String(!!state.hotTask));
+  $('#hot-stale')?.toggleAttribute('hidden', !data?.stale);
+}
+
+/**
+ * 取榜单。同一时刻只允许一个请求（state.hotTask 就是这个 promise），
+ * 刷新按钮、Tab 进入、首屏预取都排在同一队上。之前预取和进入 Tab 两条路
+ * 各自维护标志位，预取先回来把数据填进 state 却又判「已有数据」提前退出，
+ * 视图就一直停在「正在加载…」——这个排队器是根因修复。
+ * prefetch 只负责把数据放进缓存，不弹 toast、不画骨架。
+ */
+function loadHot({ fresh = false, prefetch = false } = {}) {
+  if (state.hotTask) return state.hotTask;
+  const btn = $('#hot-refresh');
+  btn?.classList.add('spinning');
+  btn?.setAttribute('disabled', '');
+  if (!prefetch && !state.hot?.items?.length) renderHotSkeleton();
+  state.hotTask = (async () => {
+    try {
+      const data = await api(`/api/hot?platform=douyin${fresh ? '&fresh=1' : ''}`, { timeout: 12000 });
+      state.hot = data;
+      state.hotAt = Date.now();
+      writeHotCache(data);
+    } catch (err) {
+      if (err.code === 'FRESH_RATE_LIMITED') {
+        if (!prefetch) toast('刚刷新过，60 秒后再试', 'err');
+      } else if (!state.hot?.items?.length) {
+        // 没有可用数据才让错误态顶上去；已有榜单就留着旧的，别把内容清掉。
+        state.hot = { items: [], error: err.message || '榜单暂时取不到', failed: true };
+        if (!prefetch) toast(err.message || '榜单加载失败', 'err');
+      } else if (!prefetch) {
+        toast(err.message || '刷新失败，先看这份榜单', 'err');
+      }
+    } finally {
+      state.hotTask = null;
+      btn?.classList.remove('spinning');
+      btn?.removeAttribute('disabled');
+      renderHot();
+    }
+  })();
+  return state.hotTask;
+}
+
+/** 进入热榜 Tab 才取数据；10 分钟内复用 sessionStorage，切来切去不重复请求。 */
+function ensureHot() {
+  // 数据可能来自预取或会话缓存，但视图还没画过——这里必须补一次渲染，
+  // 不能因为 state 里已经有数据就当成「已经画好了」。
+  if (state.hot?.items?.length || state.hotTask) { renderHot(); return; }
+  const cachedHit = readHotCache();
+  if (cachedHit) {
+    state.hot = cachedHit;
+    renderHot();
+    return;
+  }
+  loadHot();
+}
+
+/** 首屏空闲时悄悄预热一次，用户点进来基本是秒开。 */
+function prefetchHot() {
+  if (state.hot?.items?.length || state.hotTask) return;
+  if (navigator.connection?.saveData) return;
+  if (readHotCache()) return;
+  loadHot({ prefetch: true });
+}
+
+async function copyHotWord(word) {
+  try {
+    await navigator.clipboard.writeText(word);
+    toast('已复制关键词，去抖音搜一下', 'ok');
+  } catch {
+    toast('复制失败，请手动选择文本', 'err');
+  }
+}
+
+/**
+ * 热榜条目 → 站内作品解析。
+ * 抖音只在 /hot/{id} 的 SSR 里给出该话题的代表作品，所以点一次要等一次上游
+ * （约 0.3~1.5s，结果在边缘缓存半小时）。定位不到就退回原站，不让点击落空。
+ */
+async function openHotTopic(item) {
+  const link = item.querySelector('.hot-main');
+  const sid = item.dataset.hotSid || '';
+  if (!sid || item.dataset.busy === '1') return;
+  item.dataset.busy = '1';
+  item.classList.add('busy');
+  item.setAttribute('aria-busy', 'true');
+  try {
+    const t = await api(`/api/hot/topic?sentence_id=${encodeURIComponent(sid)}`, { timeout: 20000 });
+    const url = `https://www.douyin.com/video/${t.aweme_id}`;
+    switchView('parse');
+    const input = $('#parse-input');
+    if (input) input.value = url;
+    // 接口顺带把作品详情一起返回了，命中时直接渲染，省掉一次往返。
+    await loadAweme(t.aweme_id, url, 'douyin', t.data || null);
+    toast(`来自热榜 · ${item.dataset.hotWord || ''}`.trim(), 'ok');
+  } catch (err) {
+    toast(err.code === 'HOT_TOPIC_EMPTY' || err.code === 'HOT_AC_EXPIRED'
+      ? '这条热点暂时定位不到作品，帮你打开抖音原页'
+      : (err.message || '定位失败，已打开抖音原页'), 'err');
+    // await 之后 window.open 可能被拦，退化成当前页跳转，等于点了原链接。
+    if (!window.open(link?.href || 'https://www.douyin.com/hot', '_blank', 'noopener')) {
+      location.href = link?.href || 'https://www.douyin.com/hot';
+    }
+  } finally {
+    item.dataset.busy = '0';
+    item.classList.remove('busy');
+    item.removeAttribute('aria-busy');
+  }
+}
+
+function bindHot() {
+  $('#hot-refresh')?.addEventListener('click', () => loadHot({ fresh: true }));
+  $('#hot-list')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-hot-retry]')) {
+      e.preventDefault();
+      loadHot({ fresh: true });
+      return;
+    }
+    const copy = e.target.closest('[data-hot-copy]');
+    if (copy) {
+      e.preventDefault();
+      copyHotWord(copy.dataset.hotCopy || '');
+      return;
+    }
+    // 复制按钮之外，只在左键、无修饰键时接管，保留「新标签打开」等原始行为。
+    const link = e.target.closest('.hot-main');
+    if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    openHotTopic(link.closest('.hot-item'));
+  });
 }
 
 function setTheme(theme, { persist = true } = {}) {
@@ -836,7 +1224,7 @@ function mediaHtml(a) {
       <div class="img-cell" data-lightbox="${esc(img.url)}" data-index="${i}">
         <img src="${esc(img.url)}" alt="图文第 ${i + 1} 张" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
         <div class="img-actions">
-          <button class="img-mini-btn" type="button" data-open-url="${esc(img.url)}" data-name="${esc(awemeFileBase(a))}-${i + 1}.jpg" title="下载第 ${i + 1} 张" aria-label="下载第 ${i + 1} 张">${ICON.download}</button>
+          <button class="img-mini-btn" type="button" data-open-url="${esc(img.url)}" data-name="${esc(imageFileName(awemeFileBase(a), img.url, i))}" title="下载第 ${i + 1} 张" aria-label="下载第 ${i + 1} 张">${ICON.download}</button>
         </div>
       </div>`).join('')}</div>`;
   }
@@ -866,7 +1254,7 @@ function qualityMenuHtml(a) {
         <span><span class="mi-label">${esc(q.label || '原画')}</span><br><span class="mi-meta">无平台水印${q.resolution ? ` · ${q.resolution}p` : ''}</span></span>
         <span class="mi-icon">${ICON.download}</span>
       </button>`
-        : `<button class="menu-item" type="button" data-download-quality data-vid="${esc(q.video_id || a.video?.video_id || '')}" data-ratio="${esc(ratioForResolution(q.resolution))}" data-name="${esc(qualityFileName(awemeFileBase(a), q))}">
+        : `<button class="menu-item" type="button" data-download-quality data-vid="${esc(q.video_id || a.video?.video_id || '')}" data-ratio="${esc(ratioForResolution(q.resolution))}" data-label="${esc(q.label || (q.resolution ? `${q.resolution}p` : ''))}" data-name="${esc(qualityFileName(awemeFileBase(a), q))}">
         <span><span class="mi-label">${esc(q.label || '默认画质')}</span><br><span class="mi-meta">${q.watermark ? '带水印' : '无水印'}${q.bitrate ? ` · ${q.bitrate} kbps` : ''}</span></span>
         <span class="mi-icon">${ICON.download}</span>
       </button>`)).join('')}
@@ -1306,7 +1694,7 @@ function postCardHtml(p) {
     <img src="${esc(p.cover?.url || p.images?.[0]?.url || '')}" alt="${esc(p.desc || '作品封面')}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
     <div class="pc-shade"></div>
     <button class="pc-check ${on ? 'on' : ''}" type="button" data-select-post="${esc(p.id)}" aria-label="选择作品" aria-pressed="${on}">${ICON.check}</button>
-    <span class="pc-badge">${isImages ? `${ICON.image} ${n} 图` : '视频'}</span>
+    <span class="pc-badge">${isImages ? `${ICON.image} ${n ? `${n} 图` : '图文'}` : '视频'}</span>
     <div class="pc-info">
       <div class="pc-desc">${esc(p.desc || '无描述')}</div>
       <div class="pc-stats"><span>${ICON.heart} ${fmt(p.stats?.digg)}</span><span>${ICON.comment} ${fmt(p.stats?.comment)}</span>${Number(p.stats?.play) > 0 ? `<span>${ICON.eye} ${fmt(p.stats.play)}</span>` : ''}</div>
@@ -1592,7 +1980,7 @@ function renderLive(room) {
           <button class="dm-tab" type="button" data-dm-filter="enter">进场</button>
         </div>
         <div class="dm-list" id="dm-list"><div class="dm-empty${danmakuOff ? ' dm-off' : ''}">${danmakuOff
-          ? '<b>快手弹幕暂未开放</b><span>快手弹幕网关只接受 App 内客户端，第三方连接会被直接断开。画面、在线人数与画质不受影响。</span>'
+          ? '<b>快手弹幕暂未开放</b><span>弹幕要先向快手取令牌，游客请求固定返回 result:2 不下发，没有令牌进房会被服务端断开。画面、在线人数与画质不受影响。</span>'
           : (live ? '正在连接弹幕…' : '直播已结束')}</div></div>
         ${danmakuOff ? '' : '<div class="dm-foot"><span class="dot"></span>游客模式 · 仅观看，不发送弹幕</div>'}
       </div>
@@ -1657,6 +2045,9 @@ async function loadLive(q, preloadedRoom = null) {
       if (ksRoom.web_rid) {
         state.ksLiveUrls = state.ksLiveUrls || {};
         state.ksLiveUrls[ksRoom.web_rid] = key;
+        // Keep the map tiny: a session only ever revisits the last few rooms.
+        const keys = Object.keys(state.ksLiveUrls);
+        if (keys.length > 20) keys.slice(0, keys.length - 20).forEach((old) => { delete state.ksLiveUrls[old]; });
         // Show the room id in the box; the signed URL stays in state.
         $('#live-input').value = ksRoom.web_rid;
       }
@@ -1690,13 +2081,16 @@ async function loadLive(q, preloadedRoom = null) {
   }
 }
 
+// 这个文件是 immutable 缓存一年，所以它有自己的版本常量：只有替换 hls.min.js
+// 时才需要 +1，不用跟着站点版本漂（否则每次发版都让播直播的人重下 1 MB）。
+const HLS_ASSET_VERSION = '1';
 let hlsPromise = null;
 function loadHls() {
   if (window.Hls) return Promise.resolve(window.Hls);
   if (hlsPromise) return hlsPromise;
   hlsPromise = new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = '/assets/hls.min.js?v=1.5.20';
+    s.src = `/assets/hls.min.js?v=${HLS_ASSET_VERSION}`;
     s.async = true;
     const fail = () => { hlsPromise = null; reject(new Error('播放器加载失败')); };
     s.onload = () => {
@@ -1982,8 +2376,13 @@ function bindInputs() {
       $('#parse-input').focus();
     }
   });
+  // 三个输入框统一成「Enter 就解析」：这是个粘贴框，几乎没人在这里手打多行；
+  // 真要换行用 Shift+Enter，Ctrl/⌘+Enter 也保留。
   $('#parse-input')?.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); doParse(); }
+    if (e.key !== 'Enter' || e.isComposing) return;
+    if (e.shiftKey) return;
+    e.preventDefault();
+    doParse();
   });
   $('#user-btn')?.addEventListener('click', () => {
     const q = $('#user-input').value.trim();
@@ -2045,6 +2444,7 @@ document.addEventListener('click', async (e) => {
     const name = ds.name || `${awemeFileBase(a)}-${ratio}.mp4`;
     if (!vid) { toast('缺少视频参数，请重新解析后再试', 'err'); return; }
     downloadMedia('', name, el, {
+      label: ds.label || ratio,
       stage: '解析视频直链…',
       resolve: async () => {
         const got = await api(`/api/video-url?vid=${encodeURIComponent(vid)}&ratio=${encodeURIComponent(ratio)}`);
@@ -2078,7 +2478,7 @@ document.addEventListener('click', async (e) => {
   }
   if (has('openAllImages')) {
     const urls = (state.aweme?.images || []).map((x) => x.url).filter(Boolean);
-    if (urls.length === 1) openDirect(urls[0], `${awemeFileBase(state.aweme)}-1.jpg`, el);
+    if (urls.length === 1) openDirect(urls[0], imageFileName(awemeFileBase(state.aweme), urls[0], 0), el);
     else if (urls.length) showImageList(urls, '下载全部图片');
     return;
   }
@@ -2135,8 +2535,12 @@ document.addEventListener('click', async (e) => {
   if (has('batchClear')) { state.selected.clear(); renderPosts(); return; }
   if (has('batchLinks')) { buildBatchLinks(); return; }
   if (has('batchExport')) {
-    await buildBatchLinks();
-    if (state.batchLinks?.length) downloadText('douyin-links.txt', batchText());
+    try {
+      await buildBatchLinks();
+      if (state.batchLinks?.length) downloadText('douyin-links.txt', batchText());
+    } catch (err) {
+      toast(err.message || '批量链接生成失败', 'err');
+    }
     return;
   }
   if (ds.openBatch !== undefined) {
@@ -2235,9 +2639,13 @@ function init() {
     else img.style.visibility = 'hidden';
   }, true);
   try { state.parseEmptyHtml = $('#parse-empty')?.outerHTML || ''; } catch { state.parseEmptyHtml = ''; }
+  syncTopbarHeight();
   initShell();
   bindInputs();
   loadSiteConfig();
+  bindHot();
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
+  idle(() => prefetchHot());
   setTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light', { persist: false });
 }
 

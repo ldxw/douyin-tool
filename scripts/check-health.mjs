@@ -189,6 +189,28 @@ await check('直播间 /api/live', async () => {
   }
 });
 
+// 热榜 → 作品 依赖那对 __ac_* 凭证；过期后接口会 404，这条检查就是到期报警器。
+await check('热榜 → 作品 /api/hot/topic', async () => {
+  const hot = await getJson('/api/hot?platform=douyin');
+  const first = (hot.data?.items || [])[0];
+  const sid = String(first?.url || '').split('/').pop();
+  if (!/^\d{6,20}$/.test(sid)) throw new Error('热榜里没有可用的热点 id');
+  try {
+    const topic = await getJson(`/api/hot/topic?sentence_id=${encodeURIComponent(sid)}`);
+    const awemeId = String(topic.data?.aweme_id || '');
+    if (!/^\d{15,20}$/.test(awemeId)) throw new Error('热点没有定位到作品');
+    return `${first.title} → ${awemeId}`;
+  } catch (error) {
+    if (error.status === 404 && error.data?.code === 'HOT_AC_EXPIRED') {
+      throw new Error('HOT_AC 凭证已过期，需要重铸（npm run seed 或手动派发 Refresh guest seeds）');
+    }
+    if (error.status === 404 && error.data?.code === 'HOT_TOPIC_EMPTY') {
+      return `${first.title} · 该热点暂无代表作品（不判定为故障）`;
+    }
+    throw error;
+  }
+});
+
 const failures = records.filter((r) => !r.ok);
 writeReport();
 console.log(`\n${records.length - failures.length} passed, ${failures.length} failed`);

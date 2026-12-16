@@ -14,3 +14,7 @@ binding = "ASSETS"
 # injected into served HTML/text. Without this, Wrangler serves assets directly
 # and brand changes in the dashboard never reach the page.
 run_worker_first = true
+
+# 热榜预热：5 分钟一次，用户请求直接吃边缘缓存。
+[triggers]
+crons = ["*/5 * * * *"]

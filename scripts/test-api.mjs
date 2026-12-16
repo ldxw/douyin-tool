@@ -85,8 +85,41 @@ ok('ks parse share text', ksShare.data?.platform === 'kuaishou' && ksShare.data?
 const ksPhoto = await get(`/api/ks/photo?id=${KS_PHOTO}`);
 ok('ks photo', ksPhoto.res.ok && ksPhoto.data?.stats?.digg > 0 && ksPhoto.data?.video?.default_url?.startsWith('https://'), `${ksPhoto.data?.stats?.digg} likes, ${ksPhoto.ms}ms`);
 
+// 图集：HORIZONTAL_ATLAS，ext_params.atlas.list 里是全部图片，不能只出第一张。
+const KS_ATLAS = '5255982458694010725';
+const ksAtlas = await get(`/api/ks/photo?id=${KS_ATLAS}`);
+ok('ks atlas images', ksAtlas.res.ok && ksAtlas.data?.type === 'images' && (ksAtlas.data?.images?.length || 0) > 1, `${ksAtlas.data?.images?.length || 0} images, ${ksAtlas.ms}ms`);
+ok('ks atlas per-image size', (ksAtlas.data?.images || []).every((img) => /^https:\/\//.test(img.url) && img.width > 0 && img.height > 0));
+
 const ksFull = await post('/api/parse?full=1', { text: `https://c.kuaishou.com/fw/photo/3xmy6jghjywn8dq` });
 ok('ks full=1 single round trip', ksFull.data?.data?.id === KS_PHOTO && ksFull.data?.data?.stats?.comment > 0, `${ksFull.data?.data?.stats?.comment} comments`);
+
+const hot = await get('/api/hot?platform=douyin');
+const hotItems = hot.data?.items || [];
+ok('hot list', hot.res.ok && hotItems.length >= 20 && hotItems[0].rank === 1 && hotItems.every((it, i) => it.rank === i + 1), `${hotItems.length} items, ${hot.ms}ms`);
+ok('hot item shape', hotItems.every((it) => it.title && /^https:\/\/www\.douyin\.com\/hot/.test(it.url)));
+
+const hotTopicSid = String(hotItems[0]?.url || '').split('/').pop();
+const hotTopic = await get(`/api/hot/topic?sentence_id=${hotTopicSid}`);
+ok('hot topic video', hotTopic.res.ok && /^\d{15,20}$/.test(hotTopic.data?.aweme_id || '') && hotTopic.data?.url?.endsWith(`/video/${hotTopic.data.aweme_id}`), `${hotTopic.data?.aweme_id} ${hotTopic.ms}ms`);
+const hotTopicCached = await get(`/api/hot/topic?sentence_id=${hotTopicSid}`);
+// 第二次必须是同一份映射，并且带边缘缓存头——这里比时间不稳（cron 可能已经预热过）。
+ok('hot topic cached',
+  hotTopicCached.data?.aweme_id === hotTopic.data?.aweme_id
+  && /s-maxage=1800/.test(hotTopicCached.res.headers.get('cache-control') || ''),
+  `${hotTopicCached.ms}ms, cc=${hotTopicCached.res.headers.get('cache-control')}`);
+const hotTopicBad = await get('/api/hot/topic?sentence_id=abc');
+ok('hot topic param guard', hotTopicBad.res.status === 400, `HTTP ${hotTopicBad.res.status}`);
+
+const cmtFresh = await get(`/api/comments?id=${VIDEO}&cursor=0&count=20&fresh=1`);
+ok('comments fresh bypass', cmtFresh.res.ok && Array.isArray(cmtFresh.data?.comments), `${cmtFresh.ms}ms`);
+
+const hotBadPlatform = await get('/api/hot?platform=kuaishou');
+ok('hot platform guard', hotBadPlatform.res.status === 400, `HTTP ${hotBadPlatform.res.status}`);
+
+await get('/api/hot?platform=douyin&fresh=1');
+const hotFresh = await get('/api/hot?platform=douyin&fresh=1');
+ok('hot refresh throttle', hotFresh.res.status === 429, `HTTP ${hotFresh.res.status}`);
 
 const ksComments = await get(`/api/ks/comments?id=${KS_PHOTO}`);
 const ksItems = ksComments.data?.comments || [];
