@@ -72,7 +72,7 @@ test('loadSiteConfig respects priority and derives dependant fields', () => {
   assert.equal(cfg.brandName, '测试工具站');
   assert.equal(cfg.author, '测试工具站');
   assert.ok(cfg.description.includes('测试工具站'));
-  assert.ok(!cfg.description.includes('tool.example.com'));
+  assert.ok(!cfg.description.includes(siteHost(DEFAULT_SITE_CONFIG.siteUrl)));
   assert.equal(cfg.ogImage, 'https://example.com/og-cover.png');
 });
 
@@ -103,10 +103,10 @@ test('publicSiteConfig exposes a stable shape and falls back to defaults', () =>
 });
 
 test('applySiteConfigToText escapes meta attributes and replaces brand/url', () => {
-  const html = '<title>示例工具站</title>'
+  const html = `<title>${DEFAULT_SITE_CONFIG.siteName}</title>`
     + '<meta name="description" content="' + DEFAULT_SITE_CONFIG.description + '">'
-    + '<meta name="author" content="示例工具站">'
-    + '<a href="https://tool.example.com/">https://tool.example.com/</a>';
+    + `<meta name="author" content="${DEFAULT_SITE_CONFIG.author}">`
+    + `<a href="${DEFAULT_SITE_CONFIG.siteUrl}/">${DEFAULT_SITE_CONFIG.siteUrl}/</a>`;
   const out = applySiteConfigToText(html, loadSiteConfig({
     SITE_NAME: 'A"B站',
     SITE_URL: 'https://a.example.com',
@@ -114,12 +114,12 @@ test('applySiteConfigToText escapes meta attributes and replaces brand/url', () 
   }));
   assert.ok(out.includes('<title>A"B站</title>'));
   assert.ok(out.includes('content="x&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"'));
-  assert.ok(!out.includes('tool.example.com'));
+  assert.ok(!out.includes(siteHost(DEFAULT_SITE_CONFIG.siteUrl)));
   assert.ok(out.includes('https://a.example.com'));
 });
 
 test('injectSiteConfig only rewrites html/text paths and sets no-store', async () => {
-  const makeRes = (contentType) => new Response('<title>示例工具站</title>', {
+  const makeRes = (contentType) => new Response(`<title>${DEFAULT_SITE_CONFIG.siteName}</title>`, {
     headers: { 'content-type': contentType },
   });
   const html = await injectSiteConfig(makeRes('text/html; charset=utf-8'), loadSiteConfig({ SITE_NAME: '新品牌' }), '/');
@@ -165,10 +165,10 @@ test('normalizeSiteConfig trims trailing slash and derives ogImage', () => {
 
 test('replaceConfigStrings swaps default brand strings inside JSON-LD', () => {
   const json = {
-    '@id': 'https://tool.example.com/#website',
-    url: 'https://tool.example.com/',
-    name: '示例工具站',
-    alternateName: ['Demo Tools', 'demo-alias'],
+    '@id': `${DEFAULT_CLIENT_SITE_CONFIG.siteUrl}/#website`,
+    url: `${DEFAULT_CLIENT_SITE_CONFIG.siteUrl}/`,
+    name: DEFAULT_CLIENT_SITE_CONFIG.siteName,
+    alternateName: [DEFAULT_CLIENT_SITE_CONFIG.brandEn, 'demo-alias'],
     upstream: 'https://github.com/xhynice/douyin-tool-cloudflare',
   };
   const out = replaceConfigStrings(json, {
@@ -182,7 +182,7 @@ test('replaceConfigStrings swaps default brand strings inside JSON-LD', () => {
   assert.equal(out.alternateName[1], 'demo-alias');
   assert.equal(out.upstream, 'https://github.com/me/new-upstream');
   // Original object is not mutated.
-  assert.equal(json.name, '示例工具站');
+  assert.equal(json.name, DEFAULT_CLIENT_SITE_CONFIG.siteName);
 });
 test('loadSiteConfig reads the unified SITE_CONFIG JSON variable', () => {
   const cfg = loadSiteConfig({
@@ -256,7 +256,7 @@ test('applySiteConfigToText rewrites icon links, manifest and short_name', () =>
   const html = '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
     + '<link rel="apple-touch-icon" href="/favicon.svg">'
     + '<link rel="manifest" href="/site.webmanifest">'
-    + '<script type="application/ld+json">{"@type":"Organization","logo":"https://tool.example.com/favicon.svg"}</script>';
+    + `<script type="application/ld+json">{"@type":"Organization","logo":"${DEFAULT_SITE_CONFIG.logoUrl}"}</script>`;
   const out = applySiteConfigToText(html, loadSiteConfig({
     SITE_NAME: '新站', SITE_URL: 'https://new.example.com',
     FAVICON_URL: '/logo.ico', APPLE_TOUCH_ICON: '/touch.png', MANIFEST_URL: '/manifest.json',
@@ -266,9 +266,9 @@ test('applySiteConfigToText rewrites icon links, manifest and short_name', () =>
   assert.ok(out.includes('<link rel="apple-touch-icon" href="/touch.png">'));
   assert.ok(out.includes('<link rel="manifest" href="/manifest.json">'));
   assert.ok(out.includes('"logo":"https://new.example.com/logo.ico"'));
-  assert.ok(!out.includes('tool.example.com'));
+  assert.ok(!out.includes(siteHost(DEFAULT_SITE_CONFIG.siteUrl)));
 
-  const manifest = '{\n  "name": "示例工具站",\n  "short_name": "示例",\n  "icons": [\n    { "src": "/favicon.svg", "sizes": "any" }\n  ]\n}';
+  const manifest = '{\n  "name": "' + DEFAULT_SITE_CONFIG.siteName + '",\n  "short_name": "' + DEFAULT_SITE_CONFIG.shortName + '",\n  "icons": [\n    { "src": "/favicon.svg", "sizes": "any" }\n  ]\n}';
   const manifestOut = applySiteConfigToText(manifest, loadSiteConfig({ SITE_NAME: '新站', FAVICON_URL: '/x.ico', SHORT_NAME: '新短名' }));
   assert.ok(manifestOut.includes('"name": "新站"'));
   assert.ok(manifestOut.includes('"short_name": "新短名"'));
@@ -300,7 +300,7 @@ test('applySiteConfigToDocument updates icon links and JSON-LD logo', () => {
     },
     createElement: () => ({ textContent: '' }),
   };
-  const ld = { textContent: JSON.stringify({ '@graph': [{ '@type': 'Organization', logo: 'https://tool.example.com/favicon.svg', name: '示例工具站' }] }) };
+  const ld = { textContent: JSON.stringify({ '@graph': [{ '@type': 'Organization', logo: DEFAULT_CLIENT_SITE_CONFIG.logoUrl, name: DEFAULT_CLIENT_SITE_CONFIG.siteName }] }) };
   const fakeDoc = {
     querySelector: (sel) => (sel === '#ld-json' ? ld : doc.querySelector(sel)),
     createElement: doc.createElement,
