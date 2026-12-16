@@ -104,6 +104,7 @@ douyin-tool/
 │     └─ hls.min.js.LICENSE.txt
 ├─ scripts/
 │  ├─ mint-seeds.mjs      # 用 Playwright 刷新游客 Cookie（npm run seed）
+│  ├─ mint-toolbox-seed.mjs # 铸新 ck 推送到外部工具站插件落盘
 │  ├─ test-api.mjs        # 28 项真实作品 / 账号 / 直播 / 快手端到端测试
 │  ├─ test-unit.mjs       # 纯函数单测（链接解析、域名白名单）
 │  ├─ lint.mjs            # 语法 / 资源版本号 / 调试日志 / CSP 守卫
@@ -115,6 +116,7 @@ douyin-tool/
 │  ├─ deploy-eo.yml       # EdgeOne Makers 自动部署并注入站点变量
 │  ├─ health-check.yml    # 每 6 小时线上健康检查
 │  ├─ refresh-seeds.yml   # 每周刷新游客 Cookie，并部署 CF / EdgeOne
+│  ├─ refresh-toolbox-seed.yml # 每周把新 ck 推送到外部工具站插件
 │  └─ domain-renew.yml    # 每周检查 tool.example.com 续期窗口
 ├─ edge-functions/
 │  └─ api/[[default]].js  # EdgeOne Makers（国际版）边缘函数入口
@@ -312,6 +314,7 @@ EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一�
 | `EDGEONE_PAGES_API_TOKEN` | EdgeOne Makers API Token（link / env set / deploy） |
 | `DNSHE_API_KEY` | DNSHE 域名列表与续期 |
 | `DNSHE_API_SECRET` | DNSHE 域名列表与续期 |
+| `TOOLBOX_SEED_TOKEN` | 工具站插件 ck 推送令牌，须与站点 `douyintool_seed_token` 一致 |
 
 #### Cloudflare Variables（`CF_*`，各自回退同名裸变量）
 
@@ -342,6 +345,12 @@ EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一�
 | `INDEXNOW_KEY` | `CF_INDEXNOW_KEY` 未设时使用 |
 | `SITE_CONFIG` | `CF_SITE_CONFIG` / `EO_SITE_CONFIG` 未设时使用 |
 | `SITE_NAME` / `BRAND_NAME` / `BRAND_EN` / `SITE_URL` / `SITE_DESCRIPTION` / `SITE_KEYWORDS` / `SITE_AUTHOR` / `UPSTREAM_REPO_URL` / `OG_IMAGE` / `FAVICON_URL` / `APPLE_TOUCH_ICON` / `MANIFEST_URL` / `LOGO_URL` / `SHORT_NAME` | 裸变量兜底：带前缀变量未设时使用 |
+
+#### 工具站插件推送 Variables
+
+| 名称 | 用途 |
+| --- | --- |
+| `TOOLBOX_SEED_URL` | 外部工具站插件根 URL，`refresh-toolbox-seed.yml` 自动拼 `/api/douyintool/seedRefresh`；未配时推送脚本直接退出 |
 
 站点变量流转：`deploy-eo.yml` 与 `refresh-seeds.yml` 每次部署时把 `EO_*`（回退裸名）的非空值同步到 EdgeOne 项目 `production` 环境；`ci-deploy.yml` 与 `refresh-seeds.yml` 把 `CF_*`（回退裸名）的非空值转成 `--var` 传给 `wrangler deploy`，并把 `CF_CUSTOM_DOMAIN`（回退 `CUSTOM_DOMAIN`）转成 `--domain`。
 
@@ -542,15 +551,7 @@ Node 版本 22，站点变量在控制台「环境变量」里设置。
 2. 最多重试 3 次，成功后写回 `src/seeds.js`；
 3. 有变化才提交，并依次部署 Cloudflare（配了 CF 凭据时）与 EdgeOne（配了 `EDGEONE_PAGES_API_TOKEN` 时：link → 同步站点变量 → `build-eo` → `deploy ./`）；任一平台未配凭据时跳过该平台并打 `::notice::`，workflow 仍成功；失败时保留旧种子并开 Issue。
 
-### 游客 Cookie 推送到工具站插件
-
-`.github/workflows/refresh-toolbox-seed.yml` 每周一 04:30 UTC（北京 12:30）运行，也可以在 **Actions → Refresh toolbox seeds → Run workflow** 手动触发。它和上面的「游客 Cookie 刷新」完全解耦：只铸新 ck 推送到外部工具站插件落盘，不写 `src/seeds.js`、不提交、不部署 Cloudflare / EdgeOne，两套可以单独启停。
-
-1. `scripts/mint-toolbox-seed.mjs` 用 Playwright 打开抖音公开页，提取 `ttwid`、`UIFID_TEMP`、`s_v_web_id`、`webid`，组装成新 seeds；
-2. POST 到 `${TOOLBOX_SEED_URL}/api/douyintool/seedRefresh`，body 为 `{token, seeds}`，站点用 `hash_equals` 校验 token 后原子写入 `runtime/douyintool_seeds.json`；
-3. 插件运行时优先读落盘的新凭证，读不到时回退内置种子；失败重试 3 次，仍失败则外部站点保留旧凭证。
-
-需要在仓库 **Settings → Secrets and variables → Actions** 配置两项：Variables 里的 `TOOLBOX_SEED_URL`（插件站根 URL，脚本自动拼接口路径）和 Secrets 里的 `TOOLBOX_SEED_TOKEN`（值必须与插件站配置 `douyintool_seed_token` 完全一致）。`workflow_dispatch` 与定时共用这套变量；`TOOLBOX_SEED_COUNT` 控制铸几组，默认 3。未配 `TOOLBOX_SEED_URL` 时脚本直接退出，不会误推、也不影响原版刷新。
+另有一套 `.github/workflows/refresh-toolbox-seed.yml` 与之完全解耦，每周一 04:30 UTC（北京 12:30）或手动触发，只铸新 ck 推送到外部工具站插件落盘，不写 `src/seeds.js`、不提交、不部署。`scripts/mint-toolbox-seed.mjs` 把新 seeds POST 到 `${TOOLBOX_SEED_URL}/api/douyintool/seedRefresh`，站点校验 `TOOLBOX_SEED_TOKEN` 后原子写入 `runtime/douyintool_seeds.json`，插件优先读新凭证、失败回退。需配 Variables `TOOLBOX_SEED_URL` 与 Secrets `TOOLBOX_SEED_TOKEN`（须与站点 `douyintool_seed_token` 一致），`TOOLBOX_SEED_COUNT` 默认 3；未配 URL 时直接退出，不影响原版。
 
 ### DNSHE 免费域名自动续期
 
