@@ -113,8 +113,7 @@ douyin-tool/
 │  ├─ renew-domain.mjs    # DNSHE 免费域名自动续期
 │  └─ indexnow.mjs        # 部署后提交 URL 到 IndexNow
 ├─ .github/workflows/
-│  ├─ ci-deploy.yml       # 本地 Worker 测试 + 部署 + IndexNow
-│  ├─ deploy-eo.yml       # EdgeOne Makers 自动部署并注入站点变量
+│  ├─ ci-deploy.yml       # 本地 Worker 测试 + CF / EdgeOne 双部署 + IndexNow
 │  ├─ health-check.yml    # 每 6 小时线上健康检查
 │  ├─ refresh-seeds.yml   # 每周刷新游客 Cookie，并部署 CF / EdgeOne
 │  ├─ refresh-toolbox-seed.yml # 每周把新 ck 推送到外部工具站插件
@@ -244,7 +243,7 @@ BASE_URL=https://dk-toolc.aixlin.de npm run health
 
 ### 一个变量写全套：`SITE_CONFIG`
 
-不想逐项填写时，把全部站点信息写进一个 JSON 变量（运行时读的是原名 `SITE_CONFIG`），一次配置好。三个部署平台（Cloudflare Workers、EdgeOne Pages/Makers、EdgeOne 站点国内版边缘函数）都识别它——入口共用 `src/site-config.js` 的读取逻辑。在 GitHub 仓库 Variables 里则按平台前缀分别建 `CF_SITE_CONFIG` / `EO_SITE_CONFIG`（回退 `SITE_CONFIG`）：`ci-deploy.yml`、`deploy-eo.yml`、`refresh-seeds.yml` 部署时把各自前缀的值以原名 `SITE_CONFIG` 注入到对应平台，两个平台可以给不同的站点配置——两份 JSON 字段相同，但 **`siteUrl` 要按平台各填自己的访问地址**（图标地址若用相对路径则不用改，用绝对 URL 时也按平台各写一份）。平台控制台或本地开发直接配原名 `SITE_CONFIG` 即可：
+不想逐项填写时，把全部站点信息写进一个 JSON 变量（运行时读的是原名 `SITE_CONFIG`），一次配置好。三个部署平台（Cloudflare Workers、EdgeOne Pages/Makers、EdgeOne 站点国内版边缘函数）都识别它——入口共用 `src/site-config.js` 的读取逻辑。在 GitHub 仓库 Variables 里则按平台前缀分别建 `CF_SITE_CONFIG` / `EO_SITE_CONFIG`（回退 `SITE_CONFIG`）：`ci-deploy.yml`、`refresh-seeds.yml` 部署时把各自前缀的值以原名 `SITE_CONFIG` 注入到对应平台，两个平台可以给不同的站点配置——两份 JSON 字段相同，但 **`siteUrl` 要按平台各填自己的访问地址**（图标地址若用相对路径则不用改，用绝对 URL 时也按平台各写一份）。平台控制台或本地开发直接配原名 `SITE_CONFIG` 即可：
 
 ```json
 {
@@ -268,7 +267,7 @@ BASE_URL=https://dk-toolc.aixlin.de npm run health
 
 #### 一行版实例（Cloudflare / EdgeOne 通用）
 
-EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一行 JSON；Cloudflare 侧 `CF_SITE_CONFIG` 同样用这一份一行 JSON。下面这份是当前站点默认值的完整实例，整行复制到平台控制台的 `SITE_CONFIG`（EdgeOne 项目「环境变量 → production」，或 Workers 控制台「Settings → Variables」），或填到仓库 Variables 的 `EO_SITE_CONFIG` / `CF_SITE_CONFIG`（`deploy-eo.yml` / `refresh-seeds.yml` 同步 EdgeOne，`ci-deploy.yml` / `refresh-seeds.yml` 用 `--var` 注入 Cloudflare；两平台站点配置不同时用平台前缀，见下面「Cloudflare 与 EdgeOne 变量分开配置」）。两平台的 JSON 字段相同，但 **`siteUrl` 要按平台各写自己地址**：
+EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一行 JSON；Cloudflare 侧 `CF_SITE_CONFIG` 同样用这一份一行 JSON。下面这份是当前站点默认值的完整实例，整行复制到平台控制台的 `SITE_CONFIG`（EdgeOne 项目「环境变量 → production」，或 Workers 控制台「Settings → Variables」），或填到仓库 Variables 的 `EO_SITE_CONFIG` / `CF_SITE_CONFIG`（`ci-deploy.yml` / `refresh-seeds.yml` 同步 EdgeOne，同一批 workflow 也用 `--var` 注入 Cloudflare；两平台站点配置不同时用平台前缀，见下面「Cloudflare 与 EdgeOne 变量分开配置」）。两平台的 JSON 字段相同，但 **`siteUrl` 要按平台各写自己地址**：
 
 ```json
 {"siteName":"小窝工具箱","brandName":"小窝工具箱","brandEn":"DK Tools","siteUrl":"https://dk-toolc.aixlin.de","description":"小窝工具箱（dk-toolc.aixlin.de）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,小窝工具箱","author":"小窝工具箱","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","faviconUrl":"/favicon.svg","manifestUrl":"/site.webmanifest","shortName":"小窝"}
@@ -294,7 +293,7 @@ EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一�
 两个平台同时部署时，GitHub 仓库级 Variables 是共用的，但站点域名、站点名等可能不同（Cloudflare Workers 与 EdgeOne 访问地址不同）。用平台前缀分开：
 
 - Cloudflare 侧读 `CF_` 前缀变量：自定义域 `CF_CUSTOM_DOMAIN`（回退 `CUSTOM_DOMAIN`，CI 拼成 `--domain <域名>` 传给 `wrangler deploy`，不设则只走 `workers.dev`）、访问地址 `CF_DEPLOY_URL`（健康检查 / IndexNow 目标，回退 `DEPLOY_URL`）、IndexNow Key `CF_INDEXNOW_KEY`（回退 `INDEXNOW_KEY`），以及整套 `CF_SITE_CONFIG` 与 14 个 `CF_*` 站点单变量（`CF_SITE_NAME` / `CF_BRAND_NAME` / `CF_SITE_URL` …，各回退同名裸变量，共 15 项站点 env）。`ci-deploy.yml` 与 `refresh-seeds.yml` 把非空值转成 `wrangler deploy --var NAME:VALUE` 传回原变量名，Worker 运行时仍只认 `SITE_CONFIG` / `SITE_NAME` 等原名。
-- EdgeOne 侧读 `EO_` 前缀变量：整套 `EO_SITE_CONFIG` 与 14 个 `EO_*` 站点单变量（`EO_SITE_NAME` / `EO_BRAND_NAME` / `EO_SITE_URL` …，各回退同名裸变量，共 15 项站点 env）；`deploy-eo.yml` 与 `refresh-seeds.yml` 把它们 `edgeone makers env set` 到 EdgeOne 项目 `production` 环境，写入时仍用 `SITE_CONFIG` / `SITE_NAME` 等原名。两平台的整套 JSON（`CF_SITE_CONFIG` / `EO_SITE_CONFIG`）字段相同，但 `siteUrl` 要按各自访问地址分别填写。
+- EdgeOne 侧读 `EO_` 前缀变量：整套 `EO_SITE_CONFIG` 与 14 个 `EO_*` 站点单变量（`EO_SITE_NAME` / `EO_BRAND_NAME` / `EO_SITE_URL` …，各回退同名裸变量，共 15 项站点 env）；`ci-deploy.yml` 与 `refresh-seeds.yml` 把它们 `edgeone makers env set` 到 EdgeOne 项目 `production` 环境，写入时仍用 `SITE_CONFIG` / `SITE_NAME` 等原名。两平台的整套 JSON（`CF_SITE_CONFIG` / `EO_SITE_CONFIG`）字段相同，但 `siteUrl` 要按各自访问地址分别填写。
 - 裸变量（不带平台前缀）是两平台共用的兜底值：`SITE_CONFIG` / `SITE_NAME` / `DEPLOY_URL` 等在对应带前缀变量未设时生效；两个平台要不同配置时必须建带前缀的变量。
 
 前端标题、meta、canonical、og、上游项目链接、域名都由这一套变量驱动；变量生效后刷新页面即可看到新品牌，无需清缓存（注入响应带 `cache-control: no-store`）。前端拿不到 `/api/site-config` 时保留 `public/index.html` 里的静态默认值。
@@ -352,7 +351,7 @@ EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一�
 | --- | --- |
 | `TOOLBOX_SEED_URL` | 外部工具站插件根 URL，`refresh-toolbox-seed.yml` 自动拼 `/api/douyintool/seedRefresh`；未配时推送脚本直接退出 |
 
-站点变量流转：`deploy-eo.yml` 与 `refresh-seeds.yml` 每次部署时把 `EO_*`（回退裸名）的非空值同步到 EdgeOne 项目 `production` 环境；`ci-deploy.yml` 与 `refresh-seeds.yml` 把 `CF_*`（回退裸名）的非空值转成 `--var` 传给 `wrangler deploy`，并把 `CF_CUSTOM_DOMAIN`（回退 `CUSTOM_DOMAIN`）转成 `--domain`。
+站点变量流转：`ci-deploy.yml` 与 `refresh-seeds.yml` 每次部署时把 `EO_*`（回退裸名）的非空值同步到 EdgeOne 项目 `production` 环境；同一批 workflow 也把 `CF_*`（回退裸名）的非空值转成 `--var` 传给 `wrangler deploy`，并把 `CF_CUSTOM_DOMAIN`（回退 `CUSTOM_DOMAIN`）转成 `--domain`。
 
 ## 部署到 Cloudflare Workers
 
@@ -497,7 +496,7 @@ EO 边缘函数运行时与 Cloudflare Workers 有两处差异，代码已适配
 
 ### GitHub Actions 自动部署（EdgeOne）
 
-变量不用去 EdgeOne 控制台手填，留在 GitHub 仓库 Variables 里即可（用 `EO_` 前缀与 Cloudflare 侧分开，见「Cloudflare 与 EdgeOne 变量分开配置」）；`deploy-eo.yml` 与 `refresh-seeds.yml` 每次部署时把 `EO_*`（回退裸名）非空值同步到 EdgeOne 项目 `production` 环境。
+变量不用去 EdgeOne 控制台手填，留在 GitHub 仓库 Variables 里即可（用 `EO_` 前缀与 Cloudflare 侧分开，见「Cloudflare 与 EdgeOne 变量分开配置」）；`ci-deploy.yml` 与 `refresh-seeds.yml` 每次部署时把 `EO_*`（回退裸名）非空值同步到 EdgeOne 项目 `production` 环境。
 
 #### EdgeOne 首次配置（GitHub 侧，一次性）
 
@@ -517,9 +516,9 @@ gh variable set EO_SITE_CONFIG -R <owner>/<repo> --body '{"siteName":"小窝工�
 
 #### EdgeOne 部署步骤（每次改动后）
 
-`deploy-eo.yml` 在推送到 `main` 或手动触发时运行（与 `CI & deploy` 并行、互不等待）；每周的 **Refresh guest seeds & deploy** 刷新完 `src/seeds.js` 并有变化时也会自动走同一套部署。
+EdgeOne 部署已并入 `ci-deploy.yml` 的 `deploy-eo` job，与 `deploy-cf` job 并行、互不等待；两者都在 `test` job 通过后触发，各自独立判断凭据，某一平台没配密钥只跳过自己那一路、不影响另一路，也不会让 workflow 失败。每周的 **Refresh guest seeds & deploy** 刷新完 `src/seeds.js` 并有变化时仍会单独走一遍双平台部署。
 
-1. `git push origin main`，或到 **Actions → Deploy to EdgeOne → Run workflow** 手动触发；
+1. `git push origin main`，或到 **Actions → CI & deploy → Run workflow** 手动触发；
 2. `npm ci`；
 3. `Check EdgeOne credentials` 检查 `secrets.EDGEONE_PAGES_API_TOKEN`，未配置时后续步骤全部跳过并打 `::notice::`，workflow 仍成功结束；
 4. `Link EdgeOne project` 执行 `edgeone makers link -n <项目> -a <区域> --mode auto --skip-env-sync --json` 写入 `.edgeone/project.json`（3 次重试）；
@@ -578,7 +577,7 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 
 ### 自动化实测记录（2026-12-14）
 
-四条既有 workflow 已手动触发跑通（`deploy-eo.yml` 与 `refresh-seeds.yml` 的 EdgeOne 部署步骤尚未实测，需配置 `EDGEONE_PAGES_API_TOKEN` 后触发验证）：
+四条既有 workflow 已手动触发跑通（`ci-deploy.yml` 的 `deploy-eo` job 与 `refresh-seeds.yml` 的 EdgeOne 部署步骤尚未实测，需配置 `EDGEONE_PAGES_API_TOKEN` 后触发验证）：
 
 | Workflow | 结果 | 关键输出 |
 | --- | --- | --- |
@@ -586,7 +585,7 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 | `API health check` | ✅ success | 生产 10/10 通过 |
 | `Refresh guest seeds & deploy` | ✅ success | 重新签发 3 个匿名游客 Cookie，自动提交并部署 |
 | `DNSHE domain renew` | ✅ success | 剩余 365 天，未进入 185 天窗口，安全跳过 |
-| `Deploy to EdgeOne` | ⏳ 待实测 | 未配置 `EDGEONE_PAGES_API_TOKEN` 时仅跳过并成功；配置后验证 link / env set / build / deploy |
+| `CI & deploy` 的 `deploy-eo` job | ⏳ 待实测 | 未配置 `EDGEONE_PAGES_API_TOKEN` 时仅跳过并成功；配置后验证 link / env set / build / deploy |
 
 > 域名真正续期要等到 2027-06 窗口打开后才能实测；当前脚本走的是「未到窗口」分支，已确认不会误报失败。
 
