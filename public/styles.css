@@ -138,6 +138,7 @@ svg { display: block; }
   box-shadow: 0 6px 16px rgba(242, 169, 0, .18);
 }
 .brand-mark svg { width: 30px; height: 30px; }
+.brand-mark .brand-logo { width: 30px; height: 30px; object-fit: contain; display: block; }
 .brand-text { display: flex; flex-direction: column; line-height: 1.05; font-weight: 800; letter-spacing: -.02em; }
 .brand-text em { font-style: normal; font-size: 10px; font-weight: 600; letter-spacing: .12em; color: var(--muted); margin-top: 4px; text-transform: uppercase; }
 
@@ -829,6 +830,7 @@ svg { display: block; }
   .brand-text { font-size: 14px; }
   .brand-text em { font-size: 9px; }
   .brand-mark svg { width: 26px; height: 26px; }
+  .brand-mark .brand-logo { width: 26px; height: 26px; }
   .about-head h2 { font-size: 1.15rem; }
   .view { padding-top: 24px; }
   .hero-kicker { font-size: 11px; }

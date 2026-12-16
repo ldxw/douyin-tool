@@ -234,16 +234,16 @@ BASE_URL=https://dk-toolc.aixlin.de npm run health
 | `SITE_KEYWORDS` | `抖音解析,快手解析,…` | meta keywords |
 | `SITE_AUTHOR` | `小窝工具箱` | meta author |
 | `UPSTREAM_REPO_URL` | `https://github.com/xhynice/douyin-tool-cloudflare` | 页脚上游仓库链接 |
-| `OG_IMAGE` | `${SITE_URL}/og-cover.png` | 社交分享图 |
-| `FAVICON_URL` | `/favicon.svg` | favicon 路径 |
+| `OG_IMAGE` | `${SITE_URL}/og-cover.png` | 社交分享图；显式设置 `FAVICON_URL` 时自动跟随它 |
+| `FAVICON_URL` | `/favicon.svg` | 统一图标源：favicon，也是其他图标字段的默认来源，可填相对路径或完整外部 URL |
 | `APPLE_TOUCH_ICON` | 跟随 `FAVICON_URL` | apple-touch-icon 路径 |
 | `MANIFEST_URL` | `/site.webmanifest` | webmanifest 路径 |
-| `LOGO_URL` | `${SITE_URL}/favicon.svg` | JSON-LD logo 绝对地址 |
+| `LOGO_URL` | `${SITE_URL}/favicon.svg` | 页面头部品牌 logo 与 JSON-LD logo 绝对地址；跟随 `FAVICON_URL` |
 | `SHORT_NAME` | `小窝` | manifest `short_name` |
 
 ### 一个变量写全套：`SITE_CONFIG`
 
-不想逐项填写时，把全部站点信息写进一个 JSON 变量（运行时读的是原名 `SITE_CONFIG`），一次配置好。三个部署平台（Cloudflare Workers、EdgeOne Pages/Makers、EdgeOne 站点国内版边缘函数）都识别它——入口共用 `src/site-config.js` 的读取逻辑。在 GitHub 仓库 Variables 里则按平台前缀分别建 `CF_SITE_CONFIG` / `EO_SITE_CONFIG`（回退 `SITE_CONFIG`）：`ci-deploy.yml`、`deploy-eo.yml`、`refresh-seeds.yml` 部署时把各自前缀的值以原名 `SITE_CONFIG` 注入到对应平台，两个平台可以给不同的站点配置——两份 JSON 字段相同，但 **`siteUrl` 要按平台各填自己的访问地址**，指向站点的绝对地址（`ogImage`、`logoUrl`）随之各写一份。平台控制台或本地开发直接配原名 `SITE_CONFIG` 即可：
+不想逐项填写时，把全部站点信息写进一个 JSON 变量（运行时读的是原名 `SITE_CONFIG`），一次配置好。三个部署平台（Cloudflare Workers、EdgeOne Pages/Makers、EdgeOne 站点国内版边缘函数）都识别它——入口共用 `src/site-config.js` 的读取逻辑。在 GitHub 仓库 Variables 里则按平台前缀分别建 `CF_SITE_CONFIG` / `EO_SITE_CONFIG`（回退 `SITE_CONFIG`）：`ci-deploy.yml`、`deploy-eo.yml`、`refresh-seeds.yml` 部署时把各自前缀的值以原名 `SITE_CONFIG` 注入到对应平台，两个平台可以给不同的站点配置——两份 JSON 字段相同，但 **`siteUrl` 要按平台各填自己的访问地址**（图标地址若用相对路径则不用改，用绝对 URL 时也按平台各写一份）。平台控制台或本地开发直接配原名 `SITE_CONFIG` 即可：
 
 ```json
 {
@@ -255,26 +255,25 @@ BASE_URL=https://dk-toolc.aixlin.de npm run health
   "keywords": "抖音解析,快手解析",
   "author": "小窝工具箱",
   "upstreamRepoUrl": "https://github.com/xhynice/douyin-tool-cloudflare",
-  "ogImage": "https://dk-toolc.aixlin.de/og-cover.png",
   "faviconUrl": "/favicon.ico",
-  "appleTouchIcon": "/apple-touch-icon.png",
   "manifestUrl": "/site.webmanifest",
-  "logoUrl": "https://dk-toolc.aixlin.de/favicon.ico",
   "shortName": "小窝"
 }
 ```
 
 键可以写 camelCase（`siteName`）也可以用变量名（`SITE_NAME`），两种写法都认；JSON 解析失败、值为空或数组时按未设置处理，不影响其余变量。`SITE_NAME`、`SITE_URL` 等单独变量与 `SITE_CONFIG` 并存时，**单独变量优先**；同一项只取第一个非空值。
 
+图标只需一个 `faviconUrl`：`appleTouchIcon`（apple-touch-icon）/`logoUrl`（页面头部品牌 logo、JSON-LD）/`ogImage`（社交分享图）不填时都跟随它，所以示例里没列。想换成外部图标，把 `faviconUrl` 填成完整 URL 即可，这几项会自动一起变。
+
 #### 一行版实例（Cloudflare / EdgeOne 通用）
 
-EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一行 JSON；Cloudflare 侧 `CF_SITE_CONFIG` 同样用这一份一行 JSON。下面这份是当前站点默认值的完整实例，整行复制到平台控制台的 `SITE_CONFIG`（EdgeOne 项目「环境变量 → production」，或 Workers 控制台「Settings → Variables」），或填到仓库 Variables 的 `EO_SITE_CONFIG` / `CF_SITE_CONFIG`（`deploy-eo.yml` / `refresh-seeds.yml` 同步 EdgeOne，`ci-deploy.yml` / `refresh-seeds.yml` 用 `--var` 注入 Cloudflare；两平台站点配置不同时用平台前缀，见下面「Cloudflare 与 EdgeOne 变量分开配置」）。两平台的 JSON 字段相同，但 **`siteUrl`（以及 `ogImage` / `logoUrl` 这类绝对地址）要按平台各写自己地址**：
+EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一行 JSON；Cloudflare 侧 `CF_SITE_CONFIG` 同样用这一份一行 JSON。下面这份是当前站点默认值的完整实例，整行复制到平台控制台的 `SITE_CONFIG`（EdgeOne 项目「环境变量 → production」，或 Workers 控制台「Settings → Variables」），或填到仓库 Variables 的 `EO_SITE_CONFIG` / `CF_SITE_CONFIG`（`deploy-eo.yml` / `refresh-seeds.yml` 同步 EdgeOne，`ci-deploy.yml` / `refresh-seeds.yml` 用 `--var` 注入 Cloudflare；两平台站点配置不同时用平台前缀，见下面「Cloudflare 与 EdgeOne 变量分开配置」）。两平台的 JSON 字段相同，但 **`siteUrl` 要按平台各写自己地址**：
 
 ```json
-{"siteName":"小窝工具箱","brandName":"小窝工具箱","brandEn":"DK Tools","siteUrl":"https://dk-toolc.aixlin.de","description":"小窝工具箱（dk-toolc.aixlin.de）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,小窝工具箱","author":"小窝工具箱","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","ogImage":"https://dk-toolc.aixlin.de/og-cover.png","faviconUrl":"/favicon.svg","appleTouchIcon":"/favicon.svg","manifestUrl":"/site.webmanifest","logoUrl":"https://dk-toolc.aixlin.de/favicon.svg","shortName":"小窝"}
+{"siteName":"小窝工具箱","brandName":"小窝工具箱","brandEn":"DK Tools","siteUrl":"https://dk-toolc.aixlin.de","description":"小窝工具箱（dk-toolc.aixlin.de）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,小窝工具箱","author":"小窝工具箱","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","faviconUrl":"/favicon.svg","manifestUrl":"/site.webmanifest","shortName":"小窝"}
 ```
 
-只改值、保留键名。换成自己的站点至少改 `siteName`、`siteUrl` 和 `description` / `keywords`，其余可省——`loadSiteConfig()` 会派生：`ogImage` 取 `${siteUrl}/og-cover.png`、`logoUrl` 由 `faviconUrl` 补全 `siteUrl`、`appleTouchIcon` 跟随 `faviconUrl`、`shortName` / `brandName` / `author` 跟随 `siteName`。最小可用版：
+只改值、保留键名。换成自己的站点至少改 `siteName`、`siteUrl` 和 `description` / `keywords`，其余可省——`faviconUrl` 统一图标，`appleTouchIcon` / `logoUrl` / `ogImage` 都跟随它；`shortName` / `brandName` / `author` 跟随 `siteName`。最小可用版：
 
 ```json
 {"siteName":"小窝工具箱","siteUrl":"https://dk-toolc.aixlin.de"}
@@ -294,12 +293,12 @@ EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一�
 两个平台同时部署时，GitHub 仓库级 Variables 是共用的，但站点域名、站点名等可能不同（Cloudflare Workers 与 EdgeOne 访问地址不同）。用平台前缀分开：
 
 - Cloudflare 侧读 `CF_` 前缀变量：自定义域 `CF_CUSTOM_DOMAIN`（回退 `CUSTOM_DOMAIN`，CI 拼成 `--domain <域名>` 传给 `wrangler deploy`，不设则只走 `workers.dev`）、访问地址 `CF_DEPLOY_URL`（健康检查 / IndexNow 目标，回退 `DEPLOY_URL`）、IndexNow Key `CF_INDEXNOW_KEY`（回退 `INDEXNOW_KEY`），以及整套 `CF_SITE_CONFIG` 与 14 个 `CF_*` 站点单变量（`CF_SITE_NAME` / `CF_BRAND_NAME` / `CF_SITE_URL` …，各回退同名裸变量，共 15 项站点 env）。`ci-deploy.yml` 与 `refresh-seeds.yml` 把非空值转成 `wrangler deploy --var NAME:VALUE` 传回原变量名，Worker 运行时仍只认 `SITE_CONFIG` / `SITE_NAME` 等原名。
-- EdgeOne 侧读 `EO_` 前缀变量：整套 `EO_SITE_CONFIG` 与 14 个 `EO_*` 站点单变量（`EO_SITE_NAME` / `EO_BRAND_NAME` / `EO_SITE_URL` …，各回退同名裸变量，共 15 项站点 env）；`deploy-eo.yml` 与 `refresh-seeds.yml` 把它们 `edgeone makers env set` 到 EdgeOne 项目 `production` 环境，写入时仍用 `SITE_CONFIG` / `SITE_NAME` 等原名。两平台的整套 JSON（`CF_SITE_CONFIG` / `EO_SITE_CONFIG`）字段相同，但 `siteUrl` 及 `ogImage` / `logoUrl` 这类绝对地址要按各自访问地址分别填写。
+- EdgeOne 侧读 `EO_` 前缀变量：整套 `EO_SITE_CONFIG` 与 14 个 `EO_*` 站点单变量（`EO_SITE_NAME` / `EO_BRAND_NAME` / `EO_SITE_URL` …，各回退同名裸变量，共 15 项站点 env）；`deploy-eo.yml` 与 `refresh-seeds.yml` 把它们 `edgeone makers env set` 到 EdgeOne 项目 `production` 环境，写入时仍用 `SITE_CONFIG` / `SITE_NAME` 等原名。两平台的整套 JSON（`CF_SITE_CONFIG` / `EO_SITE_CONFIG`）字段相同，但 `siteUrl` 要按各自访问地址分别填写。
 - 裸变量（不带平台前缀）是两平台共用的兜底值：`SITE_CONFIG` / `SITE_NAME` / `DEPLOY_URL` 等在对应带前缀变量未设时生效；两个平台要不同配置时必须建带前缀的变量。
 
 前端标题、meta、canonical、og、上游项目链接、域名都由这一套变量驱动；变量生效后刷新页面即可看到新品牌，无需清缓存（注入响应带 `cache-control: no-store`）。前端拿不到 `/api/site-config` 时保留 `public/index.html` 里的静态默认值。
 
-**静态托管场景（EdgeOne Pages / 纯静态 CDN）**：`index.html` 由平台直出、不经过边缘函数注入，浏览器侧会在加载时请求 `/api/site-config`，由 `public/site-config-client.js` 把 14 个变量应用到标题、meta、canonical、og、JSON-LD、favicon / 图标 / manifest 链接、品牌文本、页脚与仓库链接（`applySiteConfigToDocument`，用 `textContent` / `setAttribute` 写入）。这只影响浏览器渲染后的页面；SEO 爬虫抓到的 HTML 仍是静态默认值，需要爬虫可见时请走带边缘函数注入的部署方式（Cloudflare Workers / EdgeOne 站点国内版）。
+**静态托管场景（EdgeOne Pages / 纯静态 CDN）**：`index.html` 由平台直出、不经过边缘函数注入，浏览器侧会在加载时请求 `/api/site-config`，由 `public/site-config-client.js` 把 14 个变量应用到标题、meta、canonical、og、JSON-LD、favicon / 图标 / manifest 链接、页面头部品牌 logo、品牌文本、页脚与仓库链接（`applySiteConfigToDocument`，用 `textContent` / `setAttribute` 写入）。这只影响浏览器渲染后的页面；SEO 爬虫抓到的 HTML 仍是静态默认值，需要爬虫可见时请走带边缘函数注入的部署方式（Cloudflare Workers / EdgeOne 站点国内版）。
 
 ### 仓库 Secrets 与 Variables 一览
 
@@ -397,7 +396,7 @@ npx wrangler delete --config wrangler.preview.toml  # 用完即删
 
 1. 在仓库 **Secrets** 新建 `CLOUDFLARE_API_TOKEN`（Workers Scripts / Routes / DNS 编辑权限）与 `CLOUDFLARE_ACCOUNT_ID`。
 2. 在 **Variables** 新建 `CF_CUSTOM_DOMAIN`（要绑定的自定义域，如 `your-domain.example.com`，多个用英文逗号分隔；该域名需已在同一个 Cloudflare 账户中作为 zone 激活）。不设时只部署到 `workers.dev` 地址。
-3. 在 **Variables** 新建 `CF_SITE_CONFIG`，粘贴上面「一行版实例」的一行 JSON，并把里面的 `siteUrl`（含 `ogImage` / `logoUrl`）换成 Cloudflare Workers 的地址，例如 `https://dk-toolc.aixlin.de`；需要覆盖个别字段时再按需新建 `CF_SITE_NAME` 等单变量（单变量优先）。
+3. 在 **Variables** 新建 `CF_SITE_CONFIG`，粘贴上面「一行版实例」的一行 JSON，并把里面的 `siteUrl` 换成 Cloudflare Workers 的地址，例如 `https://dk-toolc.aixlin.de`；需要覆盖个别字段时再按需新建 `CF_SITE_NAME` 等单变量（单变量优先）。
 4. 在 **Variables** 新建 `CF_DEPLOY_URL`（Cloudflare 访问地址，健康检查 / IndexNow 目标）与 `CF_INDEXNOW_KEY`（IndexNow Key，可省）。
 5. 两平台仅共用裸变量时才建 `SITE_CONFIG` / `SITE_NAME` 等裸变量；两平台配置不同时一律用 `CF_` / `EO_` 前缀。
 
@@ -503,7 +502,7 @@ EO 边缘函数运行时与 Cloudflare Workers 有两处差异，代码已适配
 
 1. 在仓库 **Settings → Secrets and variables → Actions → Secrets** 新建 `EDGEONE_PAGES_API_TOKEN`，值为 EdgeOne 控制台生成的 API Token。
 2. 在 **Variables** 新建 `EDGEONE_PROJECT`（默认 `douyin-tool`）、`EDGEONE_AREA`（默认 `overseas`）、`EDGEONE_LINK_MODE`（默认 `auto`），需要改默认值时才建。
-3. 在 **Variables** 新建 `EO_SITE_CONFIG`，粘贴上面「一行版实例」的一行 JSON，并把里面的 `siteUrl`（含 `ogImage` / `logoUrl`）换成 EdgeOne 站点地址；需要覆盖个别字段时再按需新建 `EO_SITE_NAME` 等单变量（单变量优先）。两平台仅共用裸变量时才建 `SITE_CONFIG` / `SITE_NAME`。
+3. 在 **Variables** 新建 `EO_SITE_CONFIG`，粘贴上面「一行版实例」的一行 JSON，并把里面的 `siteUrl` 换成 EdgeOne 站点地址；需要覆盖个别字段时再按需新建 `EO_SITE_NAME` 等单变量（单变量优先）。两平台仅共用裸变量时才建 `SITE_CONFIG` / `SITE_NAME`。
 
 用 `gh` CLI 一次配完（`EO_SITE_CONFIG` 照抄「一行版实例」，只把 `siteUrl` 等地址换成 EdgeOne 站点地址）：
 
@@ -512,7 +511,7 @@ gh secret set EDGEONE_PAGES_API_TOKEN -R <owner>/<repo> --body "<token>"
 gh variable set EDGEONE_PROJECT -R <owner>/<repo> --body "douyin-tool"
 gh variable set EDGEONE_AREA -R <owner>/<repo> --body "overseas"
 gh variable set EDGEONE_LINK_MODE -R <owner>/<repo> --body "auto"
-gh variable set EO_SITE_CONFIG -R <owner>/<repo> --body '{"siteName":"小窝工具箱","brandName":"小窝工具箱","brandEn":"DK Tools","siteUrl":"https://dk-toolc.aixlin.de","description":"小窝工具箱（dk-toolc.aixlin.de）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,小窝工具箱","author":"小窝工具箱","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","ogImage":"https://dk-toolc.aixlin.de/og-cover.png","faviconUrl":"/favicon.svg","appleTouchIcon":"/favicon.svg","manifestUrl":"/site.webmanifest","logoUrl":"https://dk-toolc.aixlin.de/favicon.svg","shortName":"小窝"}'
+gh variable set EO_SITE_CONFIG -R <owner>/<repo> --body '{"siteName":"小窝工具箱","brandName":"小窝工具箱","brandEn":"DK Tools","siteUrl":"https://dk-toolc.aixlin.de","description":"小窝工具箱（dk-toolc.aixlin.de）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,小窝工具箱","author":"小窝工具箱","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","faviconUrl":"/favicon.svg","manifestUrl":"/site.webmanifest","shortName":"小窝"}'
 ```
 
 #### EdgeOne 部署步骤（每次改动后）

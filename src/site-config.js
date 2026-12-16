@@ -126,7 +126,13 @@ export function loadSiteConfig(...sources) {
   }
   if (!explicit.author) config.author = config.siteName;
   if (!explicit.brandName) config.brandName = config.siteName;
-  if (!explicit.ogImage) config.ogImage = `${config.siteUrl}/og-cover.png`;
+  // A changed favicon becomes the single source for every icon field, ogImage
+  // included. Keep the dedicated share image only when favicon is left default.
+  if (!explicit.ogImage) {
+    config.ogImage = explicit.faviconUrl
+      ? absoluteUrl(config.faviconUrl, config.siteUrl)
+      : `${config.siteUrl}/og-cover.png`;
+  }
   if (!explicit.appleTouchIcon) config.appleTouchIcon = config.faviconUrl;
   if (!explicit.logoUrl) config.logoUrl = absoluteUrl(config.faviconUrl, config.siteUrl);
   if (!explicit.shortName) {
@@ -174,6 +180,11 @@ export function applySiteConfigToText(text, config) {
   );
   out = out.replace(`"src": "${d.faviconUrl}"`, `"src": ${JSON.stringify(c.faviconUrl)}`);
   out = out.replace(`"short_name": "${d.shortName}"`, `"short_name": ${JSON.stringify(c.shortName)}`);
+  // On-page brand logo follows logoUrl (which itself defaults to faviconUrl).
+  out = out.replace(
+    `class="brand-logo" src="${d.logoUrl}"`,
+    `class="brand-logo" src="${escapeHtmlAttr(c.logoUrl)}"`,
+  );
 
   const swap = (from, to) => { if (from && from !== to) out = out.split(from).join(to); };
   swap(d.logoUrl, c.logoUrl);

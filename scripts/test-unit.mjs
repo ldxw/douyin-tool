@@ -199,8 +199,8 @@ test('loadSiteConfig reads the unified SITE_CONFIG JSON variable', () => {
   assert.equal(cfg.shortName, '统');
   assert.equal(cfg.brandEn, 'Uni Tools');
   assert.equal(cfg.author, '统一作者');
-  // Derived favicon dependants follow the JSON value.
-  assert.equal(cfg.ogImage, 'https://one.example.com/og-cover.png');
+  // Derived icon fields (ogImage included) follow the JSON favicon value.
+  assert.equal(cfg.ogImage, 'https://one.example.com/logo.ico');
   assert.equal(cfg.logoUrl, 'https://one.example.com/logo.ico');
   assert.equal(cfg.brandName, '统一站');
 });
@@ -231,6 +231,7 @@ test('derived icon fields follow favicon and site name unless explicit', () => {
   const derived = loadSiteConfig({ FAVICON_URL: '/a/b.png', SITE_URL: 'https://x.example.com', SITE_NAME: '新站名' });
   assert.equal(derived.appleTouchIcon, '/a/b.png');
   assert.equal(derived.logoUrl, 'https://x.example.com/a/b.png');
+  assert.equal(derived.ogImage, 'https://x.example.com/a/b.png');
   assert.equal(derived.shortName, '新站名');
 
   const explicit = loadSiteConfig({
@@ -241,10 +242,11 @@ test('derived icon fields follow favicon and site name unless explicit', () => {
   assert.equal(explicit.logoUrl, 'https://cdn.example.com/logo.svg');
   assert.equal(explicit.shortName, '短');
 
-  // Default favicon keeps the original short name when the site name is untouched.
+  // Default favicon keeps the dedicated share image and original short name.
   const defaults = loadSiteConfig();
   assert.equal(defaults.appleTouchIcon, DEFAULT_SITE_CONFIG.faviconUrl);
   assert.equal(defaults.logoUrl, DEFAULT_SITE_CONFIG.logoUrl);
+  assert.equal(defaults.ogImage, DEFAULT_SITE_CONFIG.ogImage);
   assert.equal(defaults.shortName, DEFAULT_SITE_CONFIG.shortName);
 });
 
@@ -256,6 +258,7 @@ test('applySiteConfigToText rewrites icon links, manifest and short_name', () =>
   const html = '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
     + '<link rel="apple-touch-icon" href="/favicon.svg">'
     + '<link rel="manifest" href="/site.webmanifest">'
+    + `<img class="brand-logo" src="${DEFAULT_SITE_CONFIG.logoUrl}" alt="">`
     + `<script type="application/ld+json">{"@type":"Organization","logo":"${DEFAULT_SITE_CONFIG.logoUrl}"}</script>`;
   const out = applySiteConfigToText(html, loadSiteConfig({
     SITE_NAME: '新站', SITE_URL: 'https://new.example.com',
@@ -266,6 +269,7 @@ test('applySiteConfigToText rewrites icon links, manifest and short_name', () =>
   assert.ok(out.includes('<link rel="apple-touch-icon" href="/touch.png">'));
   assert.ok(out.includes('<link rel="manifest" href="/manifest.json">'));
   assert.ok(out.includes('"logo":"https://new.example.com/logo.ico"'));
+  assert.ok(out.includes('class="brand-logo" src="https://new.example.com/logo.ico"'));
   assert.ok(!out.includes(siteHost(DEFAULT_SITE_CONFIG.siteUrl)));
 
   const manifest = '{\n  "name": "' + DEFAULT_SITE_CONFIG.siteName + '",\n  "short_name": "' + DEFAULT_SITE_CONFIG.shortName + '",\n  "icons": [\n    { "src": "/favicon.svg", "sizes": "any" }\n  ]\n}';
@@ -279,6 +283,7 @@ test('client normalizeSiteConfig derives the new icon fields', () => {
   const cfg = normalizeSiteConfig({ siteName: '客户端站', siteUrl: 'https://c.example.com', faviconUrl: '/fav.ico' });
   assert.equal(cfg.appleTouchIcon, '/fav.ico');
   assert.equal(cfg.logoUrl, 'https://c.example.com/fav.ico');
+  assert.equal(cfg.ogImage, 'https://c.example.com/fav.ico');
   assert.equal(cfg.shortName, '客户端站');
   const explicit = normalizeSiteConfig({ faviconUrl: '/f.png', appleTouchIcon: '/t.png', logoUrl: 'https://l.example.com/l.png', shortName: '短' });
   assert.equal(explicit.appleTouchIcon, '/t.png');
@@ -313,6 +318,7 @@ test('applySiteConfigToDocument updates icon links and JSON-LD logo', () => {
   assert.equal(elements['link[rel="icon"]'].attributes.type, 'image/png');
   assert.equal(elements['link[rel="apple-touch-icon"]'].attributes.href, '/touch.png');
   assert.equal(elements['link[rel="manifest"]'].attributes.href, '/manifest.json');
+  assert.equal(elements['.brand-logo'].attributes.src, 'https://d.example.com/logo.png');
   const parsed = JSON.parse(ld.textContent);
   assert.equal(parsed['@graph'][0].logo, 'https://d.example.com/logo.png');
   assert.equal(parsed['@graph'][0].name, '文档站');

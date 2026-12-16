@@ -58,7 +58,13 @@ export function normalizeSiteConfig(input) {
   cfg.siteUrl = cfg.siteUrl.replace(/\/+$/, '') || DEFAULT_CLIENT_SITE_CONFIG.siteUrl;
   if (!explicit.has('brandName')) cfg.brandName = cfg.siteName;
   if (!explicit.has('author')) cfg.author = cfg.siteName;
-  if (!explicit.has('ogImage')) cfg.ogImage = `${cfg.siteUrl}/og-cover.png`;
+  // A changed favicon becomes the single source for every icon field, ogImage
+  // included. Keep the dedicated share image only when favicon is left default.
+  if (!explicit.has('ogImage')) {
+    cfg.ogImage = explicit.has('faviconUrl')
+      ? absoluteUrl(cfg.faviconUrl, cfg.siteUrl)
+      : `${cfg.siteUrl}/og-cover.png`;
+  }
   if (!explicit.has('appleTouchIcon')) cfg.appleTouchIcon = cfg.faviconUrl;
   if (!explicit.has('logoUrl')) cfg.logoUrl = absoluteUrl(cfg.faviconUrl, cfg.siteUrl);
   if (!explicit.has('shortName')) {
@@ -146,6 +152,8 @@ export function applySiteConfigToDocument(doc, config) {
   if (appleIcon) appleIcon.setAttribute('href', c.appleTouchIcon);
   const manifest = doc.querySelector('link[rel="manifest"]');
   if (manifest) manifest.setAttribute('href', c.manifestUrl);
+  const brandLogo = doc.querySelector('.brand-logo');
+  if (brandLogo) brandLogo.setAttribute('src', c.logoUrl);
 
   const brandText = doc.querySelector('.brand-text');
   if (brandText) {
