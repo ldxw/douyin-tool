@@ -1,10 +1,10 @@
-# 示例工具站 · Demo Tools
+# 小窝工具箱 · DK Tools
 
 > 抖音 / 快手，一键解析。作品、图文、评论、账号、直播，Cloudflare Workers + 零依赖前端，游客模式，无需登录。
 
-**在线站点：<https://tool.example.com/>**
+**在线站点：<https://dk-toolc.aixlin.de/>**
 
-示例工具站是一个可直接部署在 **Cloudflare Workers 免费版** 的抖音 / 快手解析站：分享口令 / 作品链接解析、多画质视频、封面、音频、单图 / 多图图文、层级评论、账号首屏作品、批量直链、直播间多画质与（抖音）实时弹幕。同一套前端与 API 形状服务两个平台，平台差异收敛在两个数据层里。
+小窝工具箱是一个可直接部署在 **Cloudflare Workers 免费版** 的抖音 / 快手解析站：分享口令 / 作品链接解析、多画质视频、封面、音频、单图 / 多图图文、层级评论、账号首屏作品、批量直链、直播间多画质与（抖音）实时弹幕。同一套前端与 API 形状服务两个平台，平台差异收敛在两个数据层里。
 
 前端是零依赖的原生 HTML / CSS / JS，浅色 / 深色主题、320px 起的响应式布局；媒体字节直连平台 CDN，不经过 Worker 转发。Worker 只做签名（抖音）、SSR 解析（快手）、JSON 归一化和「视频直链解析」这一步轻量跳转。
 
@@ -117,7 +117,7 @@ douyin-tool/
 │  ├─ health-check.yml    # 每 6 小时线上健康检查
 │  ├─ refresh-seeds.yml   # 每周刷新游客 Cookie，并部署 CF / EdgeOne
 │  ├─ refresh-toolbox-seed.yml # 每周把新 ck 推送到外部工具站插件
-│  └─ domain-renew.yml    # 每周检查 tool.example.com 续期窗口
+│  └─ domain-renew.yml    # 每周检查 dk-toolc.aixlin.de 续期窗口
 ├─ edge-functions/
 │  └─ api/[[default]].js  # EdgeOne Makers（国际版）边缘函数入口
 ├─ edgeone-site/
@@ -211,7 +211,7 @@ npm run test:e2e    # 真实数据端到端（需先 npm run dev-cf）
 部署后跑线上健康检查（自动化与失败告警见「自动化维护」的「线上健康检查」）：
 
 ```bash
-BASE_URL=https://tool.example.com npm run health
+BASE_URL=https://dk-toolc.aixlin.de npm run health
 ```
 
 ## 运行时配置（变量驱动）
@@ -226,20 +226,20 @@ BASE_URL=https://tool.example.com npm run health
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `SITE_NAME` | `示例工具站` | 站点名（标题、页脚、JSON-LD）；`BRAND_NAME` / `SITE_AUTHOR` / `SHORT_NAME` 未设时跟随它 |
-| `BRAND_NAME` | `示例工具站` | 品牌显示名 |
-| `BRAND_EN` | `Demo Tools` | 英文品牌名 |
-| `SITE_URL` | `https://tool.example.com` | 站点绝对地址（canonical、og:url、绝对链接前缀） |
+| `SITE_NAME` | `小窝工具箱` | 站点名（标题、页脚、JSON-LD）；`BRAND_NAME` / `SITE_AUTHOR` / `SHORT_NAME` 未设时跟随它 |
+| `BRAND_NAME` | `小窝工具箱` | 品牌显示名 |
+| `BRAND_EN` | `DK Tools` | 英文品牌名 |
+| `SITE_URL` | `https://dk-toolc.aixlin.de` | 站点绝对地址（canonical、og:url、绝对链接前缀） |
 | `SITE_DESCRIPTION` | 见 `src/site-config.js` | meta description 与 JSON-LD 描述 |
 | `SITE_KEYWORDS` | `抖音解析,快手解析,…` | meta keywords |
-| `SITE_AUTHOR` | `示例工具站` | meta author |
+| `SITE_AUTHOR` | `小窝工具箱` | meta author |
 | `UPSTREAM_REPO_URL` | `https://github.com/xhynice/douyin-tool-cloudflare` | 页脚上游仓库链接 |
 | `OG_IMAGE` | `${SITE_URL}/og-cover.png` | 社交分享图 |
 | `FAVICON_URL` | `/favicon.svg` | favicon 路径 |
 | `APPLE_TOUCH_ICON` | 跟随 `FAVICON_URL` | apple-touch-icon 路径 |
 | `MANIFEST_URL` | `/site.webmanifest` | webmanifest 路径 |
 | `LOGO_URL` | `${SITE_URL}/favicon.svg` | JSON-LD logo 绝对地址 |
-| `SHORT_NAME` | `示例` | manifest `short_name` |
+| `SHORT_NAME` | `小窝` | manifest `short_name` |
 
 ### 一个变量写全套：`SITE_CONFIG`
 
@@ -247,20 +247,20 @@ BASE_URL=https://tool.example.com npm run health
 
 ```json
 {
-  "siteName": "示例工具站",
-  "brandName": "示例工具站",
-  "brandEn": "Demo Tools",
-  "siteUrl": "https://tool.example.com",
-  "description": "示例工具站：抖音、快手一键解析。",
+  "siteName": "小窝工具箱",
+  "brandName": "小窝工具箱",
+  "brandEn": "DK Tools",
+  "siteUrl": "https://dk-toolc.aixlin.de",
+  "description": "小窝工具箱：抖音、快手一键解析。",
   "keywords": "抖音解析,快手解析",
-  "author": "示例工具站",
+  "author": "小窝工具箱",
   "upstreamRepoUrl": "https://github.com/xhynice/douyin-tool-cloudflare",
-  "ogImage": "https://tool.example.com/og-cover.png",
+  "ogImage": "https://dk-toolc.aixlin.de/og-cover.png",
   "faviconUrl": "/favicon.ico",
   "appleTouchIcon": "/apple-touch-icon.png",
   "manifestUrl": "/site.webmanifest",
-  "logoUrl": "https://tool.example.com/favicon.ico",
-  "shortName": "示例"
+  "logoUrl": "https://dk-toolc.aixlin.de/favicon.ico",
+  "shortName": "小窝"
 }
 ```
 
@@ -271,13 +271,13 @@ BASE_URL=https://tool.example.com npm run health
 EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一行 JSON；Cloudflare 侧 `CF_SITE_CONFIG` 同样用这一份一行 JSON。下面这份是当前站点默认值的完整实例，整行复制到平台控制台的 `SITE_CONFIG`（EdgeOne 项目「环境变量 → production」，或 Workers 控制台「Settings → Variables」），或填到仓库 Variables 的 `EO_SITE_CONFIG` / `CF_SITE_CONFIG`（`deploy-eo.yml` / `refresh-seeds.yml` 同步 EdgeOne，`ci-deploy.yml` / `refresh-seeds.yml` 用 `--var` 注入 Cloudflare；两平台站点配置不同时用平台前缀，见下面「Cloudflare 与 EdgeOne 变量分开配置」）。两平台的 JSON 字段相同，但 **`siteUrl`（以及 `ogImage` / `logoUrl` 这类绝对地址）要按平台各写自己地址**：
 
 ```json
-{"siteName":"示例工具站","brandName":"示例工具站","brandEn":"Demo Tools","siteUrl":"https://tool.example.com","description":"示例工具站（tool.example.com）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,示例工具站","author":"示例工具站","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","ogImage":"https://tool.example.com/og-cover.png","faviconUrl":"/favicon.svg","appleTouchIcon":"/favicon.svg","manifestUrl":"/site.webmanifest","logoUrl":"https://tool.example.com/favicon.svg","shortName":"示例"}
+{"siteName":"小窝工具箱","brandName":"小窝工具箱","brandEn":"DK Tools","siteUrl":"https://dk-toolc.aixlin.de","description":"小窝工具箱（dk-toolc.aixlin.de）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,小窝工具箱","author":"小窝工具箱","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","ogImage":"https://dk-toolc.aixlin.de/og-cover.png","faviconUrl":"/favicon.svg","appleTouchIcon":"/favicon.svg","manifestUrl":"/site.webmanifest","logoUrl":"https://dk-toolc.aixlin.de/favicon.svg","shortName":"小窝"}
 ```
 
 只改值、保留键名。换成自己的站点至少改 `siteName`、`siteUrl` 和 `description` / `keywords`，其余可省——`loadSiteConfig()` 会派生：`ogImage` 取 `${siteUrl}/og-cover.png`、`logoUrl` 由 `faviconUrl` 补全 `siteUrl`、`appleTouchIcon` 跟随 `faviconUrl`、`shortName` / `brandName` / `author` 跟随 `siteName`。最小可用版：
 
 ```json
-{"siteName":"示例工具站","siteUrl":"https://tool.example.com"}
+{"siteName":"小窝工具箱","siteUrl":"https://dk-toolc.aixlin.de"}
 ```
 
 改完两端任一侧的变量（仓库 Variables 里的 `CF_SITE_CONFIG` / `EO_SITE_CONFIG` 或控制台手改）都要重跑一次对应部署才会生效：EdgeOne 同步后重新部署（`env set` 后 `build-eo` + `deploy`），Cloudflare 由 workflow 在 `wrangler deploy` 时用 `--var NAME:VALUE` 注入（见下面「Cloudflare 与 EdgeOne 变量分开配置」）。手动在本地跑 `npm run deploy` 不带 `--var`，不会注入仓库 Variables。
@@ -321,7 +321,7 @@ EdgeOne 边缘运行时不支持多行变量值，`SITE_CONFIG` 必须压成一�
 | 名称 | 用途 |
 | --- | --- |
 | `CF_CUSTOM_DOMAIN` | Cloudflare Workers 自定义域，回退 `CUSTOM_DOMAIN`；非空时 CI 以 `--domain` 绑定（多个用英文逗号分隔），不设则只走 `workers.dev` |
-| `CF_DEPLOY_URL` | Cloudflare Workers 访问地址，回退 `DEPLOY_URL`，再默认 `https://tool.example.com` |
+| `CF_DEPLOY_URL` | Cloudflare Workers 访问地址，回退 `DEPLOY_URL`，再默认 `https://dk-toolc.aixlin.de` |
 | `CF_INDEXNOW_KEY` | Cloudflare 侧 IndexNow Key，回退 `INDEXNOW_KEY`，默认 `indexnowkey0001` |
 | `CF_SITE_CONFIG` | Cloudflare 侧站点配置一行 JSON，回退 `SITE_CONFIG`；与单变量同时存在时单变量优先 |
 | `CF_SITE_NAME` / `CF_BRAND_NAME` / `CF_BRAND_EN` / `CF_SITE_URL` / `CF_SITE_DESCRIPTION` / `CF_SITE_KEYWORDS` / `CF_SITE_AUTHOR` / `CF_UPSTREAM_REPO_URL` / `CF_OG_IMAGE` / `CF_FAVICON_URL` / `CF_APPLE_TOUCH_ICON` / `CF_MANIFEST_URL` / `CF_LOGO_URL` / `CF_SHORT_NAME` | Cloudflare 侧 14 个站点配置单变量，各自回退同名裸变量（见 `src/site-config.js`） |
@@ -397,7 +397,7 @@ npx wrangler delete --config wrangler.preview.toml  # 用完即删
 
 1. 在仓库 **Secrets** 新建 `CLOUDFLARE_API_TOKEN`（Workers Scripts / Routes / DNS 编辑权限）与 `CLOUDFLARE_ACCOUNT_ID`。
 2. 在 **Variables** 新建 `CF_CUSTOM_DOMAIN`（要绑定的自定义域，如 `your-domain.example.com`，多个用英文逗号分隔；该域名需已在同一个 Cloudflare 账户中作为 zone 激活）。不设时只部署到 `workers.dev` 地址。
-3. 在 **Variables** 新建 `CF_SITE_CONFIG`，粘贴上面「一行版实例」的一行 JSON，并把里面的 `siteUrl`（含 `ogImage` / `logoUrl`）换成 Cloudflare Workers 的地址，例如 `https://tool.example.com`；需要覆盖个别字段时再按需新建 `CF_SITE_NAME` 等单变量（单变量优先）。
+3. 在 **Variables** 新建 `CF_SITE_CONFIG`，粘贴上面「一行版实例」的一行 JSON，并把里面的 `siteUrl`（含 `ogImage` / `logoUrl`）换成 Cloudflare Workers 的地址，例如 `https://dk-toolc.aixlin.de`；需要覆盖个别字段时再按需新建 `CF_SITE_NAME` 等单变量（单变量优先）。
 4. 在 **Variables** 新建 `CF_DEPLOY_URL`（Cloudflare 访问地址，健康检查 / IndexNow 目标）与 `CF_INDEXNOW_KEY`（IndexNow Key，可省）。
 5. 两平台仅共用裸变量时才建 `SITE_CONFIG` / `SITE_NAME` 等裸变量；两平台配置不同时一律用 `CF_` / `EO_` 前缀。
 
@@ -408,7 +408,7 @@ gh secret set CLOUDFLARE_API_TOKEN -R <owner>/<repo> --body "<token>"
 gh secret set CLOUDFLARE_ACCOUNT_ID -R <owner>/<repo> --body "<account-id>"
 gh variable set CF_CUSTOM_DOMAIN -R <owner>/<repo> --body "your-domain.example.com"
 gh variable set CF_SITE_CONFIG -R <owner>/<repo> --body '<一行 JSON，siteUrl 换成 Cloudflare 地址>'
-gh variable set CF_DEPLOY_URL -R <owner>/<repo> --body "https://tool.example.com"
+gh variable set CF_DEPLOY_URL -R <owner>/<repo> --body "https://dk-toolc.aixlin.de"
 gh variable set CF_INDEXNOW_KEY -R <owner>/<repo> --body "indexnowkey0001"
 ```
 
@@ -423,7 +423,7 @@ gh variable set CF_INDEXNOW_KEY -R <owner>/<repo> --body "indexnowkey0001"
 3. 启动本地 `wrangler dev`；
 4. 跑 28 项端到端测试；
 5. 测试通过后把仓库 Variables 里的 `CF_SITE_CONFIG`（回退 `SITE_CONFIG`）与 14 个 `CF_*` 站点单变量（回退裸名）的非空值组装成 `--var NAME:VALUE` 参数，并把 `CF_CUSTOM_DOMAIN`（回退 `CUSTOM_DOMAIN`，逗号分隔）拆成多个 `--domain <域名>`，执行 `npm run deploy -- "${args[@]}"`（即 `npx wrangler deploy --var … --domain …`）到生产；
-6. 配了 `CF_INDEXNOW_KEY`（回退 `INDEXNOW_KEY`）时用 `CF_DEPLOY_URL`（回退 `DEPLOY_URL`，再默认 `https://tool.example.com`）调用 IndexNow 提交首页 URL。
+6. 配了 `CF_INDEXNOW_KEY`（回退 `INDEXNOW_KEY`）时用 `CF_DEPLOY_URL`（回退 `DEPLOY_URL`，再默认 `https://dk-toolc.aixlin.de`）调用 IndexNow 提交首页 URL。
 
 任一步失败都不会触发部署。
 
@@ -454,7 +454,7 @@ export EDGEONE_PAGES_API_TOKEN=<token>
 npx edgeone makers link -t "$EDGEONE_PAGES_API_TOKEN" -n douyin-tool -a overseas --mode auto --skip-env-sync --json
 
 # 2. 写运行时环境变量（运行时名；仓库 Variables 里用 EO_ 前缀）
-npx edgeone makers env set SITE_NAME "示例工具站" -e production -t "$EDGEONE_PAGES_API_TOKEN"
+npx edgeone makers env set SITE_NAME "小窝工具箱" -e production -t "$EDGEONE_PAGES_API_TOKEN"
 npx edgeone makers env set SITE_CONFIG '<一行 JSON，siteUrl 换成 EdgeOne 地址>' -e production -t "$EDGEONE_PAGES_API_TOKEN"
 
 # 3. 构建：把 public 与 edge-functions/ 编译进 .edgeone/
@@ -512,7 +512,7 @@ gh secret set EDGEONE_PAGES_API_TOKEN -R <owner>/<repo> --body "<token>"
 gh variable set EDGEONE_PROJECT -R <owner>/<repo> --body "douyin-tool"
 gh variable set EDGEONE_AREA -R <owner>/<repo> --body "overseas"
 gh variable set EDGEONE_LINK_MODE -R <owner>/<repo> --body "auto"
-gh variable set EO_SITE_CONFIG -R <owner>/<repo> --body '{"siteName":"示例工具站","brandName":"示例工具站","brandEn":"Demo Tools","siteUrl":"https://tool.example.com","description":"示例工具站（tool.example.com）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,示例工具站","author":"示例工具站","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","ogImage":"https://tool.example.com/og-cover.png","faviconUrl":"/favicon.svg","appleTouchIcon":"/favicon.svg","manifestUrl":"/site.webmanifest","logoUrl":"https://tool.example.com/favicon.svg","shortName":"示例"}'
+gh variable set EO_SITE_CONFIG -R <owner>/<repo> --body '{"siteName":"小窝工具箱","brandName":"小窝工具箱","brandEn":"DK Tools","siteUrl":"https://dk-toolc.aixlin.de","description":"小窝工具箱（dk-toolc.aixlin.de）：抖音、快手一键解析，粘贴分享口令即可查看作品与图文、评论区、账号主页、直播间，支持多画质视频、封面、音频和原图下载。游客模式，无需登录，媒体直连平台 CDN。","keywords":"抖音解析,快手解析,抖音去水印,快手去水印,视频下载,图文下载,直播解析,抖音弹幕,小窝工具箱","author":"小窝工具箱","upstreamRepoUrl":"https://github.com/xhynice/douyin-tool-cloudflare","ogImage":"https://dk-toolc.aixlin.de/og-cover.png","faviconUrl":"/favicon.svg","appleTouchIcon":"/favicon.svg","manifestUrl":"/site.webmanifest","logoUrl":"https://dk-toolc.aixlin.de/favicon.svg","shortName":"小窝"}'
 ```
 
 #### EdgeOne 部署步骤（每次改动后）
@@ -541,7 +541,7 @@ Node 版本 22，站点变量在控制台「环境变量」里设置。
 
 ### 线上健康检查
 
-`.github/workflows/health-check.yml` 每 6 小时运行一次，也可以手动触发。检查目标取 `CF_DEPLOY_URL`（回退 `DEPLOY_URL`，默认 `https://tool.example.com`），Issue 标题里的站名取 `CF_SITE_NAME`（回退 `SITE_NAME`）。检查失败会创建或更新 Issue「API 健康检查失败｜示例工具站」，恢复后自动评论并关闭；每次上传 `health-report.md` Artifact。
+`.github/workflows/health-check.yml` 每 6 小时运行一次，也可以手动触发。检查目标取 `CF_DEPLOY_URL`（回退 `DEPLOY_URL`，默认 `https://dk-toolc.aixlin.de`），Issue 标题里的站名取 `CF_SITE_NAME`（回退 `SITE_NAME`）。检查失败会创建或更新 Issue「API 健康检查失败｜小窝工具箱」，恢复后自动评论并关闭；每次上传 `health-report.md` Artifact。
 
 ### 游客 Cookie 刷新
 
@@ -555,14 +555,14 @@ Node 版本 22，站点变量在控制台「环境变量」里设置。
 
 ### DNSHE 免费域名自动续期
 
-`tool.example.com` 是 DNSHE 的免费二级域名，按年注册。DNSHE 在**到期前 185 天**开放免费续期，API 为：
+`dk-toolc.aixlin.de` 是 DNSHE 的免费二级域名，按年注册。DNSHE 在**到期前 185 天**开放免费续期，API 为：
 
 ```text
 POST https://api005.dnshe.com/index.php?m=domain_hub&endpoint=subdomains&action=renew
 Body: {"subdomain_id": <id>}
 ```
 
-`scripts/renew-domain.mjs` 会先列出账户下的域名，找到 `tool.example.com`，计算剩余天数；未进入 185 天窗口时直接跳过，进入窗口后调用续期并输出新的到期时间。`.github/workflows/domain-renew.yml` 每周一 03:23 UTC 检查一次，失败会开 Issue 提醒手动续期。
+`scripts/renew-domain.mjs` 会先列出账户下的域名，找到 `dk-toolc.aixlin.de`，计算剩余天数；未进入 185 天窗口时直接跳过，进入窗口后调用续期并输出新的到期时间。`.github/workflows/domain-renew.yml` 每周一 03:23 UTC 检查一次，失败会开 Issue 提醒手动续期。
 
 首次部署时域名到期日为 `2027-12-14`，当前剩余约 365 天，因此第一次运行会显示「Not in renewal window yet」并以成功退出；窗口打开后会自动续期。
 
@@ -574,7 +574,7 @@ Body: {"subdomain_id": <id>}
 - 首页包含 `WebSite`、`Organization`、`WebApplication`、`FAQPage` JSON-LD；
 - 部署后 `scripts/indexnow.mjs` 向 `api.indexnow.org` 提交首页，Bing / Yandex / Seznam / Naver 等会消费 IndexNow。
 
-Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造提交；可在 Search Console 验证 `tool.example.com` 后提交 `https://tool.example.com/sitemap.xml`。百度搜索资源平台同样需要站点验证与主动推送 token。
+Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造提交；可在 Search Console 验证 `dk-toolc.aixlin.de` 后提交 `https://dk-toolc.aixlin.de/sitemap.xml`。百度搜索资源平台同样需要站点验证与主动推送 token。
 
 ### 自动化实测记录（2026-12-14）
 
