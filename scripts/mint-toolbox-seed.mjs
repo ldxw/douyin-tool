@@ -89,10 +89,18 @@ if (!seeds.length) {
 }
 
 const payload = { token: TOKEN, seeds };
-const url = `${POST_URL.replace(/\/+$/, '')}/api/douyintool/seedRefresh`;
+const baseUrl = POST_URL.replace(/\/+$/, '');
+const url = `${baseUrl}/api/douyintool/seedRefresh`;
+// 工具站插件路由挂了 RefererCheck 中间件，要求 Referer 的 host 与请求 host 同源。
+// Node fetch 默认不带 Referer，会被判 403 Access Denied，这里用目标 origin 动态补上。
 const res = await fetch(url, {
   method: 'POST',
-  headers: { 'content-type': 'application/json', 'user-agent': UA },
+  headers: {
+    'content-type': 'application/json',
+    'user-agent': UA,
+    'origin': new URL(baseUrl).origin,
+    'referer': `${new URL(baseUrl).origin}/`,
+  },
   body: JSON.stringify(payload),
   signal: AbortSignal.timeout(20000),
 });
