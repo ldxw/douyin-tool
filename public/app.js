@@ -1,8 +1,8 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.9.0';
-import { buildZipBlob, crc32 } from './zip.js?v=1.9.0';
+} from './site-config-client.js?v=1.9.1';
+import { buildZipBlob, crc32 } from './zip.js?v=1.9.1';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -891,7 +891,7 @@ function setTopbarHidden(hidden) {
   else bar.classList.remove('is-hidden');
 }
 
-/* 移动端多图时顶栏显示「去下载」：5 张起算多图，与网格切 3 列的门槛一致。 */
+/* 移动端多图时结果上方显示「去下载」：5 张起算多图，与网格切 3 列的门槛一致。 */
 const JUMP_MIN_IMAGES = 5;
 function jumpDownloadVisible() {
   const a = state.aweme;
@@ -901,8 +901,8 @@ function jumpDownloadVisible() {
     && !!$('.result-card .action-row');
 }
 function syncJumpDownload() {
-  const btn = $('#top-jump-btn');
-  if (btn) btn.hidden = !jumpDownloadVisible();
+  const bar = $('#jump-bar');
+  if (bar) bar.hidden = !jumpDownloadVisible();
 }
 function resetTopbarScrollState() {
   topbarLastY = window.scrollY;
