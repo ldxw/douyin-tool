@@ -1,8 +1,8 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.8.0';
-import { buildZipBlob, crc32 } from './zip.js?v=1.8.0';
+} from './site-config-client.js?v=1.9.0';
+import { buildZipBlob, crc32 } from './zip.js?v=1.9.0';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -890,6 +890,20 @@ function setTopbarHidden(hidden) {
   if (hidden && mobileTopbarQuery.matches) bar.classList.add('is-hidden');
   else bar.classList.remove('is-hidden');
 }
+
+/* 移动端多图时顶栏显示「去下载」：5 张起算多图，与网格切 3 列的门槛一致。 */
+const JUMP_MIN_IMAGES = 5;
+function jumpDownloadVisible() {
+  const a = state.aweme;
+  return state.view === 'parse'
+    && a?.type === 'images'
+    && (a.images?.length || 0) >= JUMP_MIN_IMAGES
+    && !!$('.result-card .action-row');
+}
+function syncJumpDownload() {
+  const btn = $('#top-jump-btn');
+  if (btn) btn.hidden = !jumpDownloadVisible();
+}
 function resetTopbarScrollState() {
   topbarLastY = window.scrollY;
   topbarTravel = 0;
@@ -961,6 +975,7 @@ function switchView(name, { focus = false } = {}) {
   document.title = `${VIEW_TITLES[name]} · ${SITE_CONFIG.siteName}`;
   setTopbarHidden(false);
   resetTopbarScrollState();
+  syncJumpDownload();
   if (name !== 'live') {
     if (state.liveTimer) { clearTimeout(state.liveTimer); state.liveTimer = null; }
     // Hiding the live view only hides the DOM; without this the HLS stream
@@ -1264,7 +1279,7 @@ function videoPlayUrl(a, q) {
 function mediaHtml(a) {
   if (a.type === 'images' && a.images?.length) {
     const n = a.images.length;
-    return `<div class="image-grid" data-count="${n}">${a.images.map((img, i) => `
+    return `<div class="image-grid${n >= 5 ? ' is-many' : ''}" data-count="${n}">${a.images.map((img, i) => `
       <div class="img-cell" data-lightbox="${esc(img.url)}" data-index="${i}">
         <img src="${esc(img.url)}" alt="图文第 ${i + 1} 张" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
         <div class="img-actions">
@@ -1368,6 +1383,7 @@ function renderAweme(a) {
       <div id="comment-list"><div class="comment-empty">正在加载评论…</div></div>
     </section>`;
   state.aweme = a;
+  syncJumpDownload();
   loadComments(a.id, true);
 }
 
@@ -1380,6 +1396,7 @@ async function loadAweme(id, historyValue = '', platform = '', preloaded = null)
   state.comments = { cursor: 0, hasMore: false, total: 0, loading: false, items: [] };
   state.replies = {};
   $('#result').innerHTML = skeletonHtml();
+  syncJumpDownload();
   beginLoading();
   try {
     const a = preloaded || (platform === 'kuaishou'
@@ -1399,6 +1416,7 @@ async function loadAweme(id, historyValue = '', platform = '', preloaded = null)
     return a;
   } catch (err) {
     $('#result').innerHTML = errorCard('解析失败', err.message || '作品暂不可见', 'parse');
+    syncJumpDownload();
   } finally {
     endLoading();
   }
@@ -1415,6 +1433,7 @@ async function doParse(text = null) {
   setButtonLoading(btn, true, '解析中…');
   beginLoading();
   $('#result').innerHTML = skeletonHtml();
+  syncJumpDownload();
   try {
     // full=1 folds "解析 + 取详情" into one round trip, which removes the
     // second network hop the old flow paid on every paste.
@@ -1445,6 +1464,7 @@ async function doParse(text = null) {
   } catch (err) {
     $('#result').innerHTML = errorCard('解析失败', err.message || '链接暂不可用', 'parse');
     showError($('#parse-error'), err.message || '');
+    syncJumpDownload();
   } finally {
     setButtonLoading(btn, false);
     endLoading();
@@ -2409,6 +2429,7 @@ function bindInputs() {
     dropViewCache('parse');
     $('#result').innerHTML = state.parseEmptyHtml || '';
     showError($('#parse-error'), '');
+    syncJumpDownload();
   });
   $('#paste-btn')?.addEventListener('click', async () => {
     try {
@@ -2448,7 +2469,7 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-select-post],[data-open-post],[data-download-quality],[data-open-url],[data-download-url],[data-download-image-list],[data-copy-url],[data-menu-toggle],[data-load-replies],[data-load-more-replies],[data-load-more-comments],[data-refresh-comments],[data-retry-parse],[data-retry-user],[data-retry-live],[data-select-all],[data-filter],[data-refresh-posts],[data-load-more-posts],[data-batch-clear],[data-batch-links],[data-batch-export],[data-open-batch],[data-copy-batch],[data-batch-open-all],[data-batch-copy-all],[data-batch-export-modal],[data-go-live],[data-play-live],[data-stream-quality],[data-copy-stream],[data-dm-filter],[data-close-modal],[data-close-lightbox],[data-lightbox],[data-example],[data-user-example],[data-live-example],[data-history-open],[data-history-all],[data-history-clear],[data-history-remove],[data-history-clear-modal],[data-open-all-images],[data-download-all-zip],[data-toggle-sign],[data-open-cover],[data-open-audio],[data-copy-image-list]');
+  const el = e.target.closest('[data-select-post],[data-open-post],[data-download-quality],[data-open-url],[data-download-url],[data-download-image-list],[data-copy-url],[data-menu-toggle],[data-load-replies],[data-load-more-replies],[data-load-more-comments],[data-refresh-comments],[data-retry-parse],[data-retry-user],[data-retry-live],[data-select-all],[data-filter],[data-refresh-posts],[data-load-more-posts],[data-batch-clear],[data-batch-links],[data-batch-export],[data-open-batch],[data-copy-batch],[data-batch-open-all],[data-batch-copy-all],[data-batch-export-modal],[data-go-live],[data-play-live],[data-stream-quality],[data-copy-stream],[data-dm-filter],[data-close-modal],[data-close-lightbox],[data-lightbox],[data-example],[data-user-example],[data-live-example],[data-history-open],[data-history-all],[data-history-clear],[data-history-remove],[data-history-clear-modal],[data-open-all-images],[data-download-all-zip],[data-jump-download],[data-toggle-sign],[data-open-cover],[data-open-audio],[data-copy-image-list]');
   if (!el) return;
   const ds = el.dataset;
   const has = (k) => ds[k] !== undefined;
@@ -2533,6 +2554,17 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (has('downloadImageList')) { downloadMany(state.imageList || [], awemeFileBase(state.aweme), el); return; }
+  if (has('jumpDownload')) {
+    const row = $('.result-card .action-row');
+    if (!row) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.remove('is-flash');
+    // 重启动画需要一次 reflow，否则连续点击不会再闪。
+    void row.offsetWidth;
+    row.classList.add('is-flash');
+    setTimeout(() => row.classList.remove('is-flash'), 1700);
+    return;
+  }
   if (ds.lightbox) { openLightbox(ds.lightbox); return; }
   if (has('loadReplies')) {
     const cid = ds.cid;
