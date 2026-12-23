@@ -395,3 +395,26 @@ test('hot page shell threshold stays well under a real SSR page', () => {
   // 空壳实测 72 914 字节，带凭证的完整页约 900 KB；阈值取中间偏下。
   assert.ok(HOT_PAGE_SHELL_BYTES > 72_914 && HOT_PAGE_SHELL_BYTES < 900_000);
 });
+
+test('zip.js builds a store-only archive with valid headers and CRC', async () => {
+  const { buildZipBlob, crc32 } = await import('../public/zip.js');
+  const enc = new TextEncoder();
+  const a = enc.encode('hello zip');
+  const b = enc.encode('第二张图片');
+  assert.equal(crc32(a), 0xac95738b);
+  const blob = buildZipBlob([
+    { name: '标题-1.jpg', chunks: [a], size: a.length, crc: crc32(a) },
+    { name: '标题-2.png', chunks: [b], size: b.length, crc: crc32(b) },
+  ]);
+  const buf = Buffer.from(await blob.arrayBuffer());
+  // local file header magic at 0, EOCD magic at the tail, 2 entries recorded.
+  assert.equal(buf.readUInt32LE(0), 0x04034b50);
+  const eocd = buf.length - 22;
+  assert.equal(buf.readUInt32LE(eocd), 0x06054b50);
+  assert.equal(buf.readUInt16LE(eocd + 10), 2);
+  // UTF-8 flag is set on the first local header.
+  assert.equal(buf.readUInt16LE(6) & 0x0800, 0x0800);
+  assert.ok(buf.includes(Buffer.from('标题-1.jpg')));
+  assert.ok(buf.includes(Buffer.from('第二张图片')));
+  assert.throws(() => buildZipBlob([]), /没有内容/);
+});

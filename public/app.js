@@ -1,7 +1,8 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.7.0';
+} from './site-config-client.js?v=1.8.0';
+import { buildZipBlob, crc32 } from './zip.js?v=1.8.0';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -384,10 +385,13 @@ function dlTogglePause(job) {
     // A paused download must not trip the idle abort: the browser stopped
     // asking for bytes, which looks exactly like a dead connection.
     job.clearIdle();
-    const pct = job.total ? Math.round(job.received / job.total * 100) : null;
-    job.els.meta.textContent = `${pct === null ? '' : `${pct}% · `}${fmtBytes(job.received)} · 已暂停，点「继续」接着下`;
+    const info = job.pauseInfo;
+    const pct = info ? info.pct : (job.total ? Math.round(job.received / job.total * 100) : null);
+    const body = info ? info.text : fmtBytes(job.received);
+    job.els.meta.textContent = `${pct === null ? '' : `${Math.round(pct)}% · `}${body} · 已暂停，点「继续」接着下`;
   } else {
-    dlProgress(job, job.received, job.total);
+    if (job.onProgress) job.onProgress(job.received, job.total);
+    else dlProgress(job, job.received, job.total);
     job.armIdle();
     const wake = job.resume;
     job.resume = null;
@@ -462,18 +466,25 @@ function dlSaveBlob(blob, filename) {
 }
 
 /** Stream one URL into memory, honouring this job's pause / cancel. */
-async function dlFetch(job, source, stage = '') {
+async function dlFetch(job, source, stage = '', onProgress = null) {
   if (stage) job.els.meta.textContent = stage;
+  job.onProgress = onProgress;
   job.armIdle();
+  const report = (received, total) => {
+    job.received = received;
+    job.total = total;
+    if (onProgress) onProgress(received, total);
+    else dlProgress(job, received, total);
+  };
   const res = await fetch(source, { mode: 'cors', credentials: 'omit', cache: 'no-store', signal: job.controller.signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const total = Number(res.headers.get('content-length') || 0);
   const type = res.headers.get('content-type') || 'application/octet-stream';
-  dlProgress(job, 0, total);
+  report(0, total);
   job.armIdle();
   if (!res.body?.getReader) {
     const blob = await res.blob();
-    dlProgress(job, blob.size, blob.size);
+    report(blob.size, blob.size);
     return blob;
   }
   const reader = res.body.getReader();
@@ -496,13 +507,13 @@ async function dlFetch(job, source, stage = '') {
       chunks.push(value);
       received += value.length;
       if (performance.now() - last > 240) {
-        dlProgress(job, received, total);
+        report(received, total);
         last = performance.now();
       }
     }
   }
   const blob = new Blob(chunks, { type });
-  dlProgress(job, total || blob.size, total || blob.size);
+  report(total || blob.size, total || blob.size);
   return blob;
 }
 
@@ -543,39 +554,72 @@ async function downloadMedia(url, filename, btn = null, { quiet = false, resolve
 async function downloadMany(urls, baseName = 'douyin', btn = null) {
   const list = (urls || []).filter(Boolean);
   if (!list.length) { toast('没有可下载的图片', 'err'); return; }
-  // One card for the whole batch: 8 images are 8 transfers, not 8 jobs.
-  const job = dlCreateJob(`${list.length} 张图片`, { canPause: true, btn });
+  const total = list.length;
+  const zipName = `${safeFileName(baseName, 'douyin-images')}.zip`;
+  // One card for the whole batch: every image is cached, then packed into a
+  // single ZIP so the browser only saves one file instead of N downloads.
+  const job = dlCreateJob(`打包 ${total} 张图片`, { canPause: true, btn });
   await job.slot;
-  let ok = 0;
-  let tried = 0;
+  const paint = (pct, meta) => {
+    const el = job.els;
+    if (!el) return;
+    job.pauseInfo = { pct, text: meta };
+    // While paused, keep the paused hint on screen; the in-flight chunk
+    // callback would otherwise overwrite it with a normal progress line.
+    if (job.paused) return;
+    el.root.classList.toggle('is-indeterminate', pct === null);
+    el.bar.style.width = pct === null ? '' : `${Math.max(0, Math.min(100, pct))}%`;
+    el.pct.textContent = pct === null ? '' : `${Math.round(pct)}%`;
+    if (meta) el.meta.textContent = meta;
+    if (job.btn) downloadButtonProgress(job.btn, pct === null ? null : Math.round(pct));
+  };
+  const entries = [];
+  let done = 0;
+  let failed = 0;
+  downloadButtonStart(btn);
   try {
-    for (let i = 0; i < list.length; i++) {
+    for (let i = 0; i < total; i++) {
       if (job.canceled) break;
-      tried = i + 1;
-      job.els.name.textContent = `下载图片 ${i + 1}/${list.length}`;
+      job.els.name.textContent = `打包图片 ${i + 1}/${total}`;
+      const label = `第 ${i + 1}/${total} 张`;
       try {
-        const blob = await dlFetch(job, list[i], `第 ${i + 1} 张 · 连接 CDN…`);
+        const blob = await dlFetch(job, list[i], `${label} · 连接 CDN…`, (received, size) => {
+          const frac = size ? received / size : 0;
+          paint(((i + frac) / total) * 100, `${label} · ${fmtBytes(received)}${size ? ` / ${fmtBytes(size)}` : ''}`);
+        });
         if (!blob.size) throw new Error('文件为空');
-        dlSaveBlob(blob, imageFileName(baseName, list[i], i));
-        ok += 1;
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        entries.push({ name: imageFileName(baseName, list[i], i), chunks: [bytes], size: bytes.length, crc: crc32(bytes) });
+        done += 1;
       } catch (err) {
         if (job.canceled) break;
-        // A single bad image shouldn't sink the batch; keep going.
+        // A single bad image shouldn't sink the archive; skip it.
+        failed += 1;
       }
-      if (i < list.length - 1) await new Promise((r) => setTimeout(r, 420));
+      paint((i + 1) / total * 100, `${label} · 已缓存 ${done} 张${failed ? `，失败 ${failed} 张` : ''}`);
     }
+    if (job.canceled) {
+      dlDropJob(job, { message: '已取消' });
+      toast(`已取消打包，已缓存 ${done} 张`, 'ok');
+      return;
+    }
+    if (!entries.length) throw new Error('图片下载失败');
+    paint(null, '正在生成 ZIP…');
+    dlSaveBlob(buildZipBlob(entries), zipName);
+    const summary = `已保存 ${done} 张${failed ? `，${failed} 张失败` : ''}`;
+    paint(100, summary);
+    dlDropJob(job, { message: `${zipName} · ${summary}`, delay: 1800 });
+  } catch (err) {
+    if (job.canceled) {
+      dlDropJob(job, { message: '已取消' });
+      return;
+    }
+    const message = err?.name === 'AbortError' ? '下载超时（30 秒无数据），请重试' : err.message;
+    dlDropJob(job, { ok: false, message: `打包失败：${message}`, delay: 2600 });
+    toast(`打包失败：${message}`, 'err');
   } finally {
     job.clearIdle();
-  }
-  if (job.canceled) {
-    dlDropJob(job, { message: '已取消' });
-    toast(`已取消，剩余 ${Math.max(0, list.length - tried + 1)} 张未下载`, 'ok');
-    return;
-  }
-  if (ok) dlDropJob(job, { message: `已保存 ${ok} 张${ok < list.length ? `，${list.length - ok} 张失败` : ''}`, delay: 1800 });
-  else {
-    dlDropJob(job, { ok: false, message: '图片下载失败', delay: 2600 });
-    toast('图片下载失败', 'err');
+    downloadButtonEnd(btn);
   }
 }
 function openDirect(url, name = '', btn = null) {
@@ -1273,7 +1317,8 @@ function renderAweme(a) {
   const defaultUrl = a.video?.default_url || a.video?.qualities?.[0]?.url || '';
   const nImages = a.images?.length || 0;
   const actions = `${isImages
-    ? `<button class="btn primary" type="button" data-open-all-images>${ICON.download} 下载全部 ${nImages} 张</button>`
+    ? `<button class="btn primary" type="button" data-open-all-images>${ICON.download} 下载全部 ${nImages} 张</button>
+      <button class="btn ghost" type="button" data-download-all-zip>${ICON.download} 打包下载 ZIP</button>`
     : qualityMenuHtml(a)}
     <button class="btn ghost" type="button" data-open-cover>${ICON.image} 封面</button>
     ${a.music?.url ? `<button class="btn ghost" type="button" data-open-audio>${ICON.music} 音频</button>` : ''}
@@ -2337,7 +2382,7 @@ function showImageList(urls, title = '图片直链') {
   const base = awemeFileBase(state.aweme);
   openModal(`
     <h2 class="modal-title">${esc(title)} · ${urls.length} 张</h2>
-    <p class="modal-sub">逐张下载会经过本机浏览器；批量下载若被拦截，请逐张点击。</p>
+    <p class="modal-sub">逐张下载会经过本机浏览器；批量下载若被拦截，请逐张点击，或改用「打包下载 ZIP」。</p>
     <div class="modal-list image-list">
       ${urls.map((u, i) => `<div class="modal-item">
         <img src="${esc(u)}" alt="第 ${i + 1} 张" loading="lazy" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
@@ -2347,7 +2392,7 @@ function showImageList(urls, title = '图片直链') {
       </div>`).join('')}
     </div>
     <div class="modal-actions">
-      <button class="btn primary" type="button" data-download-image-list>${ICON.download} 下载全部</button>
+      <button class="btn primary" type="button" data-download-image-list>${ICON.download} 打包下载 ZIP</button>
       <button class="btn ghost" type="button" data-copy-image-list>${ICON.copy} 复制全部链接</button>
     </div>`);
 }
@@ -2403,7 +2448,7 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-select-post],[data-open-post],[data-download-quality],[data-open-url],[data-download-url],[data-download-image-list],[data-copy-url],[data-menu-toggle],[data-load-replies],[data-load-more-replies],[data-load-more-comments],[data-refresh-comments],[data-retry-parse],[data-retry-user],[data-retry-live],[data-select-all],[data-filter],[data-refresh-posts],[data-load-more-posts],[data-batch-clear],[data-batch-links],[data-batch-export],[data-open-batch],[data-copy-batch],[data-batch-open-all],[data-batch-copy-all],[data-batch-export-modal],[data-go-live],[data-play-live],[data-stream-quality],[data-copy-stream],[data-dm-filter],[data-close-modal],[data-close-lightbox],[data-lightbox],[data-example],[data-user-example],[data-live-example],[data-history-open],[data-history-all],[data-history-clear],[data-history-remove],[data-history-clear-modal],[data-open-all-images],[data-toggle-sign],[data-open-cover],[data-open-audio],[data-copy-image-list]');
+  const el = e.target.closest('[data-select-post],[data-open-post],[data-download-quality],[data-open-url],[data-download-url],[data-download-image-list],[data-copy-url],[data-menu-toggle],[data-load-replies],[data-load-more-replies],[data-load-more-comments],[data-refresh-comments],[data-retry-parse],[data-retry-user],[data-retry-live],[data-select-all],[data-filter],[data-refresh-posts],[data-load-more-posts],[data-batch-clear],[data-batch-links],[data-batch-export],[data-open-batch],[data-copy-batch],[data-batch-open-all],[data-batch-copy-all],[data-batch-export-modal],[data-go-live],[data-play-live],[data-stream-quality],[data-copy-stream],[data-dm-filter],[data-close-modal],[data-close-lightbox],[data-lightbox],[data-example],[data-user-example],[data-live-example],[data-history-open],[data-history-all],[data-history-clear],[data-history-remove],[data-history-clear-modal],[data-open-all-images],[data-download-all-zip],[data-toggle-sign],[data-open-cover],[data-open-audio],[data-copy-image-list]');
   if (!el) return;
   const ds = el.dataset;
   const has = (k) => ds[k] !== undefined;
@@ -2480,6 +2525,11 @@ document.addEventListener('click', async (e) => {
     const urls = (state.aweme?.images || []).map((x) => x.url).filter(Boolean);
     if (urls.length === 1) openDirect(urls[0], imageFileName(awemeFileBase(state.aweme), urls[0], 0), el);
     else if (urls.length) showImageList(urls, '下载全部图片');
+    return;
+  }
+  if (has('downloadAllZip')) {
+    const urls = (state.aweme?.images || []).map((x) => x.url).filter(Boolean);
+    if (urls.length) downloadMany(urls, awemeFileBase(state.aweme), el);
     return;
   }
   if (has('downloadImageList')) { downloadMany(state.imageList || [], awemeFileBase(state.aweme), el); return; }
