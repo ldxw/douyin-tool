@@ -46,6 +46,12 @@ for (const version of new Set(stamped)) {
   if (version !== pkg.version) problems.push(`index.html stamps ${version}, package.json says ${pkg.version}`);
 }
 
+// Releases pull their notes straight from CHANGELOG.md for pkg.version.
+const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');
+if (!new RegExp(`^##\\s+${pkg.version.replace(/\./g, '\\.')}(?:\\s|$)`, 'm').test(changelog)) {
+  problems.push(`CHANGELOG.md has no "## ${pkg.version}" entry for the current package.json version`);
+}
+
 // The CSP is what keeps injected share text from calling out to arbitrary hosts.
 const headers = readFileSync(join(root, 'public/_headers'), 'utf8');
 for (const directive of ["script-src 'self'", 'object-src \'none\'', "frame-ancestors 'none'"]) {

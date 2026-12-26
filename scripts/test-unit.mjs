@@ -509,3 +509,24 @@ test('gif.js LZW round-trips across code-size boundaries and dictionary resets',
   assert.equal(gif[gif.length - 1], 0x3b);
   assert.ok(Buffer.from(gif).includes(Buffer.from('NETSCAPE2.0')));
 });
+
+test('package-release extracts the matching CHANGELOG section and filters local artifacts', async () => {
+  const { extractChangelogSection, shouldInclude } = await import('./package-release.mjs');
+  const md = [
+    '# 更新日志', '',
+    '## 1.12.0 — 2026-12-27', '', '- 新功能 A', '- 新功能 B', '',
+    '## 1.11.0 — 2026-12-26', '', '- 旧功能', '',
+  ].join('\n');
+  const sec = extractChangelogSection(md, '1.12.0');
+  assert.ok(sec.includes('新功能 A') && sec.includes('新功能 B'));
+  assert.ok(!sec.includes('旧功能'));
+  assert.equal(extractChangelogSection(md, '9.9.9'), '');
+
+  assert.equal(shouldInclude('src/index.js'), true);
+  assert.equal(shouldInclude('public/app.js'), true);
+  assert.equal(shouldInclude('node_modules/wrangler/wrangler-dist/cli.js'), false);
+  assert.equal(shouldInclude('.wrangler/state/v3/do/x.sqlite'), false);
+  assert.equal(shouldInclude('.edgeone/config.json'), false);
+  assert.equal(shouldInclude('dist/douyin-tool-1.12.0.zip'), false);
+  assert.equal(shouldInclude('.dev.vars'), false);
+});

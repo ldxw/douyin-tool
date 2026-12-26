@@ -1,5 +1,15 @@
 # 更新日志
 
+## 1.12.0 — 2026-12-27
+
+**CI 自动打包并发布 GitHub Releases（带更新日志）**
+
+- `ci-deploy.yml` 新增 `release` job：`test` 通过后并行于三路部署执行，按 `package.json` 版本生成 tag `v<版本>` 的 GitHub Release。
+- 新增 `scripts/package-release.mjs`：把当前版本在 `CHANGELOG.md` 里的条目抽成 Release 正文，同时用零依赖的 `public/zip.js` 打出完整部署包 `douyin-tool-<版本>.zip`（排除 `node_modules` / `.wrangler` / `.edgeone` 等本地产物）和 `SHA256SUMS.txt` 一起上传。
+- 已存在同版本 Release 时不会覆盖：push `main` 只跳过，push `v*` tag 只更新附件。
+- `scripts/lint.mjs` 新增守卫：`package.json` 升版本时 `CHANGELOG.md` 必须有对应 `## X.Y.Z` 段落，否则 CI 测试直接拦下。
+- 资源版本号统一升到 `1.12.0`。
+
 ## 1.11.0 — 2026-12-26
 
 **实况照片直接转 GIF 动图下载**

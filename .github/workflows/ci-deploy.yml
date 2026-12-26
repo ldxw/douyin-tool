@@ -54,6 +54,50 @@ jobs:
           if [ -f /tmp/wrangler-dev.pid ]; then kill "$(cat /tmp/wrangler-dev.pid)" 2>/dev/null || true; fi
           tail -40 /tmp/wrangler-dev.log || true
 
+  release:
+    needs: test
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Package release zip and extract changelog notes
+        id: pack
+        run: |
+          set -euo pipefail
+          node scripts/package-release.mjs
+          VERSION="$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          ls -lh dist/
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ steps.pack.outputs.version }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$IS_TAG" = "true" ]; then
+              gh release upload "$TAG" dist/douyin-tool-*.zip dist/SHA256SUMS.txt --clobber
+            else
+              echo "Release $TAG 已存在，跳过（避免覆盖已发布版本）"
+            fi
+          else
+            gh release create "$TAG" \
+              --target "$GITHUB_SHA" \
+              --title "$TAG" \
+              --notes-file dist/release-notes.md \
+              dist/douyin-tool-*.zip dist/SHA256SUMS.txt
+          fi
+
   deploy-cf:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

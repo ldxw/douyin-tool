@@ -1,10 +1,10 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.11.0';
-import { buildZipBlob, crc32 } from './zip.js?v=1.11.0';
+} from './site-config-client.js?v=1.12.0';
+import { buildZipBlob, crc32 } from './zip.js?v=1.12.0';
 
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];

@@ -108,12 +108,13 @@ douyin-tool/
 │  ├─ mint-toolbox-seed.mjs # 铸新 ck 推送到外部工具站插件落盘
 │  ├─ test-api.mjs        # 28 项真实作品 / 账号 / 直播 / 快手端到端测试
 │  ├─ test-unit.mjs       # 纯函数单测（链接解析、域名白名单）
-│  ├─ lint.mjs            # 语法 / 资源版本号 / 调试日志 / CSP 守卫
+│  ├─ lint.mjs            # 语法 / 资源版本号 / CHANGELOG 版本条目 / 调试日志 / CSP 守卫
+│  ├─ package-release.mjs # 生成 GitHub Release 部署 zip 与 CHANGELOG 更新日志正文
 │  ├─ check-health.mjs    # 线上接口健康检查（生成 health-report.md）
 │  ├─ renew-domain.mjs    # DNSHE 免费域名自动续期
 │  └─ indexnow.mjs        # 部署后提交 URL 到 IndexNow
 ├─ .github/workflows/
-│  ├─ ci-deploy.yml       # 本地 Worker 测试 + CF / EdgeOne 海外 / EdgeOne 国内三路并行部署 + IndexNow
+│  ├─ ci-deploy.yml       # 本地 Worker 测试 + CF / EdgeOne 海外 / EdgeOne 国内三路并行部署 + Release 打包发布 + IndexNow
 │  ├─ health-check.yml    # 每 6 小时线上健康检查
 │  ├─ refresh-seeds.yml   # 每周刷新游客 Cookie，并部署 CF / EdgeOne 海外 / EdgeOne 国内
 │  ├─ refresh-toolbox-seed.yml # 每周把新 ck 推送到外部工具站插件
@@ -184,7 +185,8 @@ PLAYWRIGHT_CHROMIUM_PATH=/usr/local/bin/chromium npm run seed
 | `npm run build-eo` | `edgeone makers build` | 生成 `.edgeone/`（静态资源 + 边缘函数） |
 | `npm run deploy` / `deploy-cf` | `wrangler deploy` | 部署到 Cloudflare Workers（无独立 build；自定义域用 `-- --domain <域名>`） |
 | `npm run deploy-eo` | `edgeone makers deploy ./ -n douyin-tool -e production` | 上传 `.edgeone/` 到 EdgeOne Pages |
-| `npm run lint` | `node scripts/lint.mjs` | 语法 / 资源版本号 / 调试日志 / CSP 守卫 |
+| `npm run lint` | `node scripts/lint.mjs` | 语法 / 资源版本号 / CHANGELOG 版本条目 / 调试日志 / CSP 守卫 |
+| `npm run release:pack` | `node scripts/package-release.mjs` | 在 `dist/` 生成部署 zip、`SHA256SUMS.txt` 和 `release-notes.md`（CI Release 同款） |
 | `npm run test:unit` | `node --test scripts/test-unit.mjs` | 纯函数单测 |
 | `npm run test:e2e` / `test` | `node scripts/test-api.mjs` | 28 项真实数据端到端（需先起 dev-cf） |
 | `npm run check` | `npm run lint && npm run test:unit` | CI 门禁（lint + 单测） |
@@ -564,6 +566,15 @@ EdgeOne Pages 控制台也支持连接 GitHub 自动部署（官方说明：<htt
 Node 版本 22，站点变量在控制台「环境变量」里设置。
 
 ## 自动化维护
+
+### GitHub Releases 自动打包
+
+`ci-deploy.yml` 的 `release` job 在 `test` 通过后与三路部署并行执行（push `main`、push `v*` tag 或手动触发都会跑）：
+
+- **Release 正文**：自动抽取 `CHANGELOG.md` 中 `package.json` 当前版本的 `## X.Y.Z` 段落；`scripts/lint.mjs` 会校验 `package.json` 升版本时 `CHANGELOG.md` 必须有对应条目，漏写直接测试失败。
+- **tag 与 Release 名**：`v<版本>`（例如 `v1.12.0`）。同版本 Release 已存在时，push `main` 只跳过不覆盖；push 同版本 `v*` tag 只覆盖上传附件。需要发新版时先改 `package.json` `version` + 补 `CHANGELOG.md` 再 push。
+- **附件**：`douyin-tool-<版本>.zip`（完整源码与 `public/`、`src/` 等部署所需文件，解压后 `npm ci` 即可部署）和 `SHA256SUMS.txt`。
+- 本地预览打包产物：`npm run release:pack`，结果在 `dist/`（不提交仓库）。
 
 ### 线上健康检查
 
