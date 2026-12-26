@@ -386,7 +386,23 @@ svg { display: block; }
   color: #fff; background: rgba(0, 0, 0, .56); backdrop-filter: blur(6px);
 }
 .img-mini-btn:hover { background: var(--accent); }
+.img-mini-btn.is-live { background: rgba(254, 44, 85, .88); }
+.img-mini-btn.is-live:hover { background: var(--accent); }
 .img-mini-btn svg { width: 15px; height: 15px; }
+.live-badge {
+  position: absolute; left: 6px; top: 6px; z-index: 2; pointer-events: none;
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 3px 6px; border-radius: 999px;
+  background: rgba(0, 0, 0, .58); color: #fff; font-size: 10px; font-weight: 600;
+  line-height: 1; backdrop-filter: blur(6px);
+}
+.live-badge svg { width: 10px; height: 10px; }
+@media (hover: none) {
+  .img-cell .img-actions { opacity: 1; transform: none; }
+  .img-cell .img-mini-btn:not(.is-live) { display: none; }
+  .img-cell:not(.has-live) .img-mini-btn { display: grid; }
+}
+.live-btn { background: linear-gradient(135deg, #fe2c55, #ff6b5e); border-color: transparent; color: #fff; }
 
 .info-col { min-width: 0; display: flex; flex-direction: column; }
 .author-row { display: flex; align-items: center; gap: 11px; }
@@ -682,6 +698,10 @@ svg { display: block; }
 
 .lightbox { position: fixed; inset: 0; z-index: 220; display: grid; place-items: center; background: rgba(4,5,8,.9); padding: 16px; }
 .lightbox img { max-width: 100%; max-height: 90vh; object-fit: contain; border-radius: 10px; }
+.lightbox video.lb-media { max-width: min(100%, 1100px); max-height: 76vh; object-fit: contain; border-radius: 10px; background: #000; }
+.lightbox .lb-stage { display: flex; align-items: center; justify-content: center; max-width: 100%; }
+.lightbox .lb-bar { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; z-index: 2; }
+.lightbox .lb-bar .btn { white-space: nowrap; }
 .lightbox .lb-close { position: fixed; top: 14px; right: 16px; width: 38px; height: 38px; border-radius: 50%; background: rgba(255,255,255,.13); color: #fff; font-size: 24px; display: grid; place-items: center; }
 .lightbox .lb-download { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); }
 

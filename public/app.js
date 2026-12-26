@@ -1,8 +1,8 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.9.1';
-import { buildZipBlob, crc32 } from './zip.js?v=1.9.1';
+} from './site-config-client.js?v=1.10.0';
+import { buildZipBlob, crc32 } from './zip.js?v=1.10.0';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -246,6 +246,9 @@ const IMG_EXT_RE = /\.(webp|png|gif|jpe?g)(?:[?#]|$)/i;
 function imageFileName(base, url, index) {
   const ext = (IMG_EXT_RE.exec(url || '')?.[1] || 'jpg').toLowerCase().replace('jpeg', 'jpg');
   return `${base}-${index + 1}.${ext}`;
+}
+function livePhotoFileName(base, index) {
+  return `${base}-${index + 1}-实况.mp4`;
 }
 function qualityFileName(base, q) {
   const res = String(q?.resolution || '').replace(/\s+/g, '');
@@ -551,14 +554,14 @@ async function downloadMedia(url, filename, btn = null, { quiet = false, resolve
   }
 }
 
-async function downloadMany(urls, baseName = 'douyin', btn = null) {
-  const list = (urls || []).filter(Boolean);
+async function downloadMany(items, baseName = 'douyin', btn = null) {
+  const list = (items || []).map((it) => (typeof it === 'string' ? { url: it, name: '' } : it)).filter((it) => it?.url);
   if (!list.length) { toast('没有可下载的图片', 'err'); return; }
   const total = list.length;
   const zipName = `${safeFileName(baseName, 'douyin-images')}.zip`;
-  // One card for the whole batch: every image is cached, then packed into a
+  // One card for the whole batch: every file is cached, then packed into a
   // single ZIP so the browser only saves one file instead of N downloads.
-  const job = dlCreateJob(`打包 ${total} 张图片`, { canPause: true, btn });
+  const job = dlCreateJob(`打包 ${total} 个文件`, { canPause: true, btn });
   await job.slot;
   const paint = (pct, meta) => {
     const el = job.els;
@@ -580,33 +583,33 @@ async function downloadMany(urls, baseName = 'douyin', btn = null) {
   try {
     for (let i = 0; i < total; i++) {
       if (job.canceled) break;
-      job.els.name.textContent = `打包图片 ${i + 1}/${total}`;
-      const label = `第 ${i + 1}/${total} 张`;
+      job.els.name.textContent = `打包文件 ${i + 1}/${total}`;
+      const label = `第 ${i + 1}/${total} 个`;
       try {
-        const blob = await dlFetch(job, list[i], `${label} · 连接 CDN…`, (received, size) => {
+        const blob = await dlFetch(job, list[i].url, `${label} · 连接 CDN…`, (received, size) => {
           const frac = size ? received / size : 0;
           paint(((i + frac) / total) * 100, `${label} · ${fmtBytes(received)}${size ? ` / ${fmtBytes(size)}` : ''}`);
         });
         if (!blob.size) throw new Error('文件为空');
         const bytes = new Uint8Array(await blob.arrayBuffer());
-        entries.push({ name: imageFileName(baseName, list[i], i), chunks: [bytes], size: bytes.length, crc: crc32(bytes) });
+        entries.push({ name: list[i].name || imageFileName(baseName, list[i].url, i), chunks: [bytes], size: bytes.length, crc: crc32(bytes) });
         done += 1;
       } catch (err) {
         if (job.canceled) break;
-        // A single bad image shouldn't sink the archive; skip it.
+        // A single bad file shouldn't sink the archive; skip it.
         failed += 1;
       }
-      paint((i + 1) / total * 100, `${label} · 已缓存 ${done} 张${failed ? `，失败 ${failed} 张` : ''}`);
+      paint((i + 1) / total * 100, `${label} · 已缓存 ${done} 个${failed ? `，失败 ${failed} 个` : ''}`);
     }
     if (job.canceled) {
       dlDropJob(job, { message: '已取消' });
-      toast(`已取消打包，已缓存 ${done} 张`, 'ok');
+      toast(`已取消打包，已缓存 ${done} 个文件`, 'ok');
       return;
     }
-    if (!entries.length) throw new Error('图片下载失败');
+    if (!entries.length) throw new Error('文件下载失败');
     paint(null, '正在生成 ZIP…');
     dlSaveBlob(buildZipBlob(entries), zipName);
-    const summary = `已保存 ${done} 张${failed ? `，${failed} 张失败` : ''}`;
+    const summary = `已保存 ${done} 个${failed ? `，${failed} 个失败` : ''}`;
     paint(100, summary);
     dlDropJob(job, { message: `${zipName} · ${summary}`, delay: 1800 });
   } catch (err) {
@@ -1280,10 +1283,12 @@ function mediaHtml(a) {
   if (a.type === 'images' && a.images?.length) {
     const n = a.images.length;
     return `<div class="image-grid${n >= 5 ? ' is-many' : ''}" data-count="${n}">${a.images.map((img, i) => `
-      <div class="img-cell" data-lightbox="${esc(img.url)}" data-index="${i}">
+      <div class="img-cell${img.video_url ? ' has-live' : ''}" data-lightbox="${esc(img.url)}"${img.video_url ? ` data-video-url="${esc(img.video_url)}"` : ''} data-index="${i}">
         <img src="${esc(img.url)}" alt="图文第 ${i + 1} 张" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
+        ${img.video_url ? `<span class="live-badge">${ICON.play} 实况</span>` : ''}
         <div class="img-actions">
-          <button class="img-mini-btn" type="button" data-open-url="${esc(img.url)}" data-name="${esc(imageFileName(awemeFileBase(a), img.url, i))}" title="下载第 ${i + 1} 张" aria-label="下载第 ${i + 1} 张">${ICON.download}</button>
+          ${img.video_url ? `<button class="img-mini-btn is-live" type="button" data-open-url="${esc(img.video_url)}" data-name="${esc(livePhotoFileName(awemeFileBase(a), i))}" title="下载第 ${i + 1} 张实况视频 MP4" aria-label="下载第 ${i + 1} 张实况视频">${ICON.video}</button>` : ''}
+          <button class="img-mini-btn" type="button" data-open-url="${esc(img.url)}" data-name="${esc(imageFileName(awemeFileBase(a), img.url, i))}" title="下载第 ${i + 1} 张原图" aria-label="下载第 ${i + 1} 张原图">${ICON.download}</button>
         </div>
       </div>`).join('')}</div>`;
   }
@@ -1331,9 +1336,11 @@ function renderAweme(a) {
   const isKs = a.platform === 'kuaishou';
   const defaultUrl = a.video?.default_url || a.video?.qualities?.[0]?.url || '';
   const nImages = a.images?.length || 0;
+  const liveCount = (a.images || []).filter((x) => x?.video_url).length;
   const actions = `${isImages
     ? `<button class="btn primary" type="button" data-open-all-images>${ICON.download} 下载全部 ${nImages} 张</button>
-      <button class="btn ghost" type="button" data-download-all-zip>${ICON.download} 打包下载 ZIP</button>`
+      <button class="btn ghost" type="button" data-download-all-zip>${ICON.download} 打包静态图 ZIP</button>
+      ${liveCount ? `<button class="btn primary live-btn" type="button" data-download-all-live title="实况动态片段（MP4）打包下载">${ICON.video} 打包实况视频 ZIP（${liveCount}）</button>` : ''}`
     : qualityMenuHtml(a)}
     <button class="btn ghost" type="button" data-open-cover>${ICON.image} 封面</button>
     ${a.music?.url ? `<button class="btn ghost" type="button" data-open-audio>${ICON.music} 音频</button>` : ''}
@@ -2369,12 +2376,37 @@ function closeModal() {
   modalLastFocus = null;
 }
 let lightboxLastFocus = null;
-function openLightbox(url) {
+function openLightbox(url, videoUrl = '') {
   lightboxLastFocus = document.activeElement;
   const box = document.createElement('div');
   box.className = 'lightbox';
   box.dataset.closeLightbox = '1';
-  box.innerHTML = `<button class="lb-close" type="button" data-close-lightbox aria-label="关闭">${ICON.close}</button><img src="${esc(url)}" alt="预览" referrerpolicy="no-referrer"><div class="lb-hint">点击任意处关闭 · 长按图片保存</div>`;
+  let showVideo = !!videoUrl;
+  const stageHtml = () => (showVideo
+    ? `<video class="lb-media" src="${esc(videoUrl)}" poster="${esc(url)}" controls autoplay loop playsinline referrerpolicy="no-referrer"></video>`
+    : `<img class="lb-media" src="${esc(url)}" alt="预览" referrerpolicy="no-referrer">`);
+  box.innerHTML = `<button class="lb-close" type="button" data-close-lightbox aria-label="关闭">${ICON.close}</button>
+    <div class="lb-stage">${stageHtml()}</div>
+    ${videoUrl ? `<div class="lb-bar">
+      <button class="btn ghost" type="button" data-lb-mode>${showVideo ? '查看原图' : '播放实况'}</button>
+      <button class="btn primary" type="button" data-lb-save>${ICON.download} 下载实况 MP4</button>
+    </div>` : ''}
+    <div class="lb-hint">${videoUrl ? '实况照片 · 点空白处或 Esc 关闭' : '点击任意处关闭 · 长按图片保存'}</div>`;
+  const stage = box.querySelector('.lb-stage');
+  stage.addEventListener('click', (ev) => ev.stopPropagation());
+  const bar = box.querySelector('.lb-bar');
+  if (bar) {
+    bar.addEventListener('click', (ev) => ev.stopPropagation());
+    bar.querySelector('[data-lb-mode]').addEventListener('click', () => {
+      showVideo = !showVideo;
+      stage.innerHTML = stageHtml();
+      bar.querySelector('[data-lb-mode]').textContent = showVideo ? '查看原图' : '播放实况';
+    });
+    bar.querySelector('[data-lb-save]').addEventListener('click', (ev) => {
+      const idx = Math.max(0, (state.aweme?.images || []).findIndex((x) => x?.url === url && x?.video_url === videoUrl));
+      openDirect(videoUrl, livePhotoFileName(awemeFileBase(state.aweme), idx), ev.currentTarget);
+    });
+  }
   document.body.appendChild(box);
   document.body.classList.add('modal-open');
   requestAnimationFrame(() => {
@@ -2400,19 +2432,21 @@ function closeAllMenus() {
 function showImageList(urls, title = '图片直链') {
   state.imageList = urls;
   const base = awemeFileBase(state.aweme);
+  const liveCount = (state.aweme?.images || []).filter((x) => x?.video_url).length;
   openModal(`
     <h2 class="modal-title">${esc(title)} · ${urls.length} 张</h2>
-    <p class="modal-sub">逐张下载会经过本机浏览器；批量下载若被拦截，请逐张点击，或改用「打包下载 ZIP」。</p>
+    <p class="modal-sub">${liveCount ? `这里是静态封面图；要下载动态效果，请点下方「打包实况视频 ZIP」或在图片上点实况视频按钮。` : '逐张下载会经过本机浏览器；批量下载若被拦截，请逐张点击，或改用「打包下载 ZIP」。'}</p>
     <div class="modal-list image-list">
       ${urls.map((u, i) => `<div class="modal-item">
         <img src="${esc(u)}" alt="第 ${i + 1} 张" loading="lazy" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
         <div class="mi-title">第 ${i + 1} 张</div>
-        <button class="btn ghost small" type="button" data-download-url="${esc(u)}" data-name="${esc(base)}-${i + 1}.jpg">${ICON.download} 下载</button>
+        <button class="btn ghost small" type="button" data-download-url="${esc(u)}" data-name="${esc(imageFileName(base, u, i))}">${ICON.download} 下载</button>
         <button class="btn ghost small" type="button" data-copy-url="${esc(u)}">${ICON.copy}</button>
       </div>`).join('')}
     </div>
     <div class="modal-actions">
-      <button class="btn primary" type="button" data-download-image-list>${ICON.download} 打包下载 ZIP</button>
+      <button class="btn primary" type="button" data-download-image-list>${ICON.download} 打包静态图 ZIP</button>
+      ${liveCount ? `<button class="btn primary live-btn" type="button" data-download-all-live>${ICON.video} 打包实况视频 ZIP（${liveCount}）</button>` : ''}
       <button class="btn ghost" type="button" data-copy-image-list>${ICON.copy} 复制全部链接</button>
     </div>`);
 }
@@ -2469,7 +2503,7 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-select-post],[data-open-post],[data-download-quality],[data-open-url],[data-download-url],[data-download-image-list],[data-copy-url],[data-menu-toggle],[data-load-replies],[data-load-more-replies],[data-load-more-comments],[data-refresh-comments],[data-retry-parse],[data-retry-user],[data-retry-live],[data-select-all],[data-filter],[data-refresh-posts],[data-load-more-posts],[data-batch-clear],[data-batch-links],[data-batch-export],[data-open-batch],[data-copy-batch],[data-batch-open-all],[data-batch-copy-all],[data-batch-export-modal],[data-go-live],[data-play-live],[data-stream-quality],[data-copy-stream],[data-dm-filter],[data-close-modal],[data-close-lightbox],[data-lightbox],[data-example],[data-user-example],[data-live-example],[data-history-open],[data-history-all],[data-history-clear],[data-history-remove],[data-history-clear-modal],[data-open-all-images],[data-download-all-zip],[data-jump-download],[data-toggle-sign],[data-open-cover],[data-open-audio],[data-copy-image-list]');
+  const el = e.target.closest('[data-select-post],[data-open-post],[data-download-quality],[data-open-url],[data-download-url],[data-download-image-list],[data-copy-url],[data-menu-toggle],[data-load-replies],[data-load-more-replies],[data-load-more-comments],[data-refresh-comments],[data-retry-parse],[data-retry-user],[data-retry-live],[data-select-all],[data-filter],[data-refresh-posts],[data-load-more-posts],[data-batch-clear],[data-batch-links],[data-batch-export],[data-open-batch],[data-copy-batch],[data-batch-open-all],[data-batch-copy-all],[data-batch-export-modal],[data-go-live],[data-play-live],[data-stream-quality],[data-copy-stream],[data-dm-filter],[data-close-modal],[data-close-lightbox],[data-lightbox],[data-example],[data-user-example],[data-live-example],[data-history-open],[data-history-all],[data-history-clear],[data-history-remove],[data-history-clear-modal],[data-open-all-images],[data-download-all-zip],[data-download-all-live],[data-jump-download],[data-toggle-sign],[data-open-cover],[data-open-audio],[data-copy-image-list]');
   if (!el) return;
   const ds = el.dataset;
   const has = (k) => ds[k] !== undefined;
@@ -2553,6 +2587,15 @@ document.addEventListener('click', async (e) => {
     if (urls.length) downloadMany(urls, awemeFileBase(state.aweme), el);
     return;
   }
+  if (has('downloadAllLive')) {
+    const base = awemeFileBase(state.aweme);
+    const items = (state.aweme?.images || [])
+      .map((x, i) => (x?.video_url ? { url: x.video_url, name: livePhotoFileName(base, i) } : null))
+      .filter(Boolean);
+    if (items.length) downloadMany(items, `${base}-实况`, el);
+    else toast('这组图文没有实况动态片段', 'err');
+    return;
+  }
   if (has('downloadImageList')) { downloadMany(state.imageList || [], awemeFileBase(state.aweme), el); return; }
   if (has('jumpDownload')) {
     const row = $('.result-card .action-row');
@@ -2565,7 +2608,7 @@ document.addEventListener('click', async (e) => {
     setTimeout(() => row.classList.remove('is-flash'), 1700);
     return;
   }
-  if (ds.lightbox) { openLightbox(ds.lightbox); return; }
+  if (ds.lightbox) { openLightbox(ds.lightbox, ds.videoUrl || ''); return; }
   if (has('loadReplies')) {
     const cid = ds.cid;
     const box = document.querySelector(`[data-replies-for="${cid}"]`);

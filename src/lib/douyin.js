@@ -491,12 +491,18 @@ export function normalizeAweme(a) {
       qualities,
       default_url: pickUrl(video.play_addr),
     },
-    images: (a.images || []).map((img) => ({
-      url: pickUrl(img),
-      download_url: pickUrl(img.download_url_list),
-      width: num(img.width),
-      height: num(img.height),
-    })),
+    images: (a.images || []).map((img) => {
+      // Live Photo / 动态图：静态封面在 img.url_list，动态部分在 img.video.play_addr（mp4 片段）。
+      const lv = img?.video || null;
+      const videoUrl = lv ? (pickUrl(lv.play_addr_h264) || pickUrl(lv.play_addr) || pickUrl(lv.download_addr)) : '';
+      return {
+        url: pickUrl(img),
+        download_url: pickUrl(img.download_url_list),
+        width: num(img.width),
+        height: num(img.height),
+        video_url: videoUrl,
+      };
+    }),
   };
 }
 

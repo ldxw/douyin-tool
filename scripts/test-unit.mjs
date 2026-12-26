@@ -15,7 +15,7 @@ import {
   replaceConfigStrings, applySiteConfigToDocument,
 } from '../public/site-config-client.js';
 import { normalizeHotList } from '../src/lib/hot.js';
-import { pickTopicVideoId, HOT_PAGE_SHELL_BYTES } from '../src/lib/douyin.js';
+import { pickTopicVideoId, HOT_PAGE_SHELL_BYTES, normalizeAweme } from '../src/lib/douyin.js';
 
 test('host whitelist accepts only kuaishou properties', () => {
   for (const host of ['v.kuaishou.com', 'c.kuaishou.com', 'www.kuaishou.com', 'v.m.chenzhongtech.com', 'm.gifshow.com']) {
@@ -389,6 +389,30 @@ test('pickTopicVideoId reads the first work out of a hot page', () => {
   assert.equal(pickTopicVideoId('<a href="/video/abc123456789012345">'), '');
   assert.equal(pickTopicVideoId(''), '');
   assert.equal(pickTopicVideoId(null), '');
+});
+
+test('normalizeAweme keeps Live Photo video_url alongside static cover', () => {
+  const a = normalizeAweme({
+    aweme_id: '7722333823702804598',
+    aweme_type: 68,
+    images: [
+      { url_list: ['https://cdn.example.com/cover0.jpg'], download_url_list: ['https://cdn.example.com/dl0.jpg'], width: 1080, height: 1920 },
+      {
+        url_list: ['https://cdn.example.com/cover1.jpg'],
+        video: {
+          clip_type: 4,
+          play_addr_h264: { url_list: ['https://cdn.example.com/clip1-h264.mp4'] },
+          play_addr: { url_list: ['https://cdn.example.com/clip1.mp4'] },
+        },
+      },
+      { url_list: ['https://cdn.example.com/cover2.jpg'], video: { download_addr: { url_list: ['https://cdn.example.com/clip2.mp4'] } } },
+    ],
+  });
+  assert.equal(a.type, 'images');
+  assert.equal(a.images[0].url, 'https://cdn.example.com/cover0.jpg');
+  assert.equal(a.images[0].video_url, '');
+  assert.equal(a.images[1].video_url, 'https://cdn.example.com/clip1-h264.mp4');
+  assert.equal(a.images[2].video_url, 'https://cdn.example.com/clip2.mp4');
 });
 
 test('hot page shell threshold stays well under a real SSR page', () => {
