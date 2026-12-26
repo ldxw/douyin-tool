@@ -48,7 +48,10 @@ ok('aweme images', image.res.ok && image.data?.type === 'images' && image.data?.
 const comments = await get(`/api/comments?id=${VIDEO}&cursor=0&count=20`);
 ok('comments page 1', comments.res.ok && comments.data?.comments?.length > 0 && comments.data?.total > 0, `${comments.data?.comments?.length} / total ${comments.data?.total}`);
 const rich = await get('/api/comments?id=7709821996414509305&cursor=0&count=20');
-const richItems = rich.data?.comments || [];
+const richPage2 = rich.res.ok && rich.data?.has_more
+  ? await get(`/api/comments?id=7709821996414509305&cursor=${encodeURIComponent(rich.data.cursor || 20)}&count=20`)
+  : { res: rich.res, data: { comments: [] } };
+const richItems = [...(rich.data?.comments || []), ...(richPage2.data?.comments || [])];
 const stickerCount = richItems.filter((c) => c.sticker?.url).length;
 const imageCount = richItems.reduce((n, c) => n + (c.images?.length || 0), 0);
 ok('comment rich media', rich.res.ok && stickerCount + imageCount >= 2, `${stickerCount} stickers, ${imageCount} images`);
