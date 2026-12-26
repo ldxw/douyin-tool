@@ -442,3 +442,70 @@ test('zip.js builds a store-only archive with valid headers and CRC', async () =
   assert.ok(buf.includes(Buffer.from('第二张图片')));
   assert.throws(() => buildZipBlob([]), /没有内容/);
 });
+
+test('gif.js LZW round-trips across code-size boundaries and dictionary resets', async () => {
+  const { lzwEncode, encodeGif } = await import('../public/gif.js');
+  const decode = (framed) => {
+    let pos = 1;
+    const bytes = [];
+    while (framed[pos] !== 0) {
+      const len = framed[pos++];
+      for (let i = 0; i < len; i++) bytes.push(framed[pos++]);
+    }
+    let p = 0, bitBuf = 0, bitCnt = 0, codeSize = 9;
+    const readCode = () => {
+      while (bitCnt < codeSize) { bitBuf |= bytes[p++] << bitCnt; bitCnt += 8; }
+      const c = bitBuf & ((1 << codeSize) - 1);
+      bitBuf >>>= codeSize; bitCnt -= codeSize;
+      return c;
+    };
+    let dict = [];
+    const reset = () => {
+      dict = Array.from({ length: 258 }, (_, i) => (i < 256 ? [i] : null));
+      codeSize = 9;
+    };
+    reset();
+    const out = [];
+    let prev = null;
+    for (let step = 0; step < 1000000; step++) {
+      const c = readCode();
+      if (c === 256) { reset(); prev = null; continue; }
+      if (c === 257) return Uint8Array.from(out);
+      const entry = dict[c] || [...prev, prev[0]];
+      for (const b of entry) out.push(b);
+      if (prev && dict.length < 4096) {
+        dict.push([...prev, entry[0]]);
+        if (dict.length === (1 << codeSize) && codeSize < 12) codeSize++;
+      }
+      prev = entry;
+    }
+    throw new Error('missing EOI');
+  };
+  for (const n of [0, 1, 10, 255, 4096, 60000]) {
+    for (const mod of [256, 3]) {
+      const src = new Uint8Array(n);
+      let seed = n * 31 + mod;
+      for (let i = 0; i < n; i++) {
+        seed = (seed * 1103515245 + 12345) >>> 0;
+        src[i] = (seed >>> 24) % mod;
+      }
+      const dec = decode(lzwEncode(src, 8));
+      assert.equal(dec.length, src.length, `len mismatch n=${n}`);
+      assert.ok(dec.every((v, i) => v === src[i]), `byte mismatch n=${n} mod=${mod}`);
+    }
+  }
+
+  // Multi-frame GIF structure: header, logical screen, global palette, NETSCAPE loop, 2 GCE+image blocks, trailer.
+  const w = 16, h = 16;
+  const f1 = new Uint8Array(w * h * 4);
+  const f2 = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    f1[i * 4] = 250; f1[i * 4 + 3] = 255;
+    f2[i * 4 + 2] = 200; f2[i * 4 + 3] = 255;
+  }
+  const gif = encodeGif([f1, f2], w, h, [10, 12]);
+  assert.equal(Buffer.from(gif.subarray(0, 6)).toString('ascii'), 'GIF89a');
+  assert.equal(gif.readUInt16LE ? gif.readUInt16LE(6) : (gif[6] | (gif[7] << 8)), w);
+  assert.equal(gif[gif.length - 1], 0x3b);
+  assert.ok(Buffer.from(gif).includes(Buffer.from('NETSCAPE2.0')));
+});

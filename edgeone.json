@@ -40,6 +40,18 @@
       ]
     },
     {
+      "source": "/gif.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=300" }
+      ]
+    },
+    {
+      "source": "/gif-worker.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=300" }
+      ]
+    },
+    {
       "source": "/site-config-client.js",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=300" }
