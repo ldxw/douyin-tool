@@ -492,15 +492,21 @@ export function normalizeAweme(a) {
       default_url: pickUrl(video.play_addr),
     },
     images: (a.images || []).map((img) => {
-      // Live Photo / 动态图：静态封面在 img.url_list，动态部分在 img.video.play_addr（mp4 片段）。
+      // Live Photo / 动态图：静态封面在 img.url_list，动态部分在 img.video。
+      // 注意：play_addr.url_list 里的 zjcdn 直链签名只有约 1 小时有效期，过期
+      // 或缓存后直连返回 403；播放/下载时改用 video_id 走 resolveVideoCdn 现签。
       const lv = img?.video || null;
+      const videoId = lv ? (lv.play_addr_h264?.uri || lv.play_addr?.uri || lv.download_addr?.uri || '') : '';
       const videoUrl = lv ? (pickUrl(lv.play_addr_h264) || pickUrl(lv.play_addr) || pickUrl(lv.download_addr)) : '';
+      const hasClip = Boolean(videoUrl || videoId);
       return {
         url: pickUrl(img),
         download_url: pickUrl(img.download_url_list),
         width: num(img.width),
         height: num(img.height),
-        video_url: videoUrl,
+        // video_url / video_id 只在真有动态片段时非空，普通图文两者恒为空。
+        video_url: hasClip ? videoUrl : '',
+        video_id: hasClip ? String(videoId || '') : '',
       };
     }),
   };

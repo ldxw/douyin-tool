@@ -44,6 +44,22 @@ ok('video ratio guard', badRatio.res.status === 400, `HTTP ${badRatio.res.status
 
 const image = await get(`/api/aweme?id=${IMAGE}`);
 ok('aweme images', image.res.ok && image.data?.type === 'images' && image.data?.images?.length >= 2, `${image.data?.images?.length || 0} images`);
+ok('plain images have no live fields', (image.data?.images || []).every((x) => !x.video_url && !x.video_id));
+
+// Live Photo: video_id lets the client re-sign a fresh CDN URL so 1h-expired clip links never 403.
+const LIVE = '7717608292617259707';
+const livePhoto = await get(`/api/aweme?id=${LIVE}`);
+const liveClips = (livePhoto.data?.images || []).filter((x) => x.video_id);
+ok('live photo clips carry video_id', livePhoto.res.ok && livePhoto.data?.type === 'images' && liveClips.length > 0, `${liveClips.length} live clips, ${livePhoto.ms}ms`);
+const liveCdn = liveClips.length
+  ? await get(`/api/video-url?vid=${encodeURIComponent(liveClips[0].video_id)}&ratio=1080p`)
+  : { res: { ok: false }, data: null };
+ok('live clip fresh url resolves', liveCdn.res.ok && /^https:\/\//.test(liveCdn.data?.url || ''), (liveCdn.data?.url || '').slice(0, 48));
+if (liveCdn.data?.url) {
+  const head = await fetch(liveCdn.data.url, { method: 'GET', headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(15000) });
+  await head.body?.cancel();
+  ok('live clip fresh url is playable', head.status === 200 || head.status === 206, `HTTP ${head.status}, acao=${head.headers.get('access-control-allow-origin')}`);
+} else ok('live clip fresh url is playable', false, 'no resolved url');
 
 const comments = await get(`/api/comments?id=${VIDEO}&cursor=0&count=20`);
 ok('comments page 1', comments.res.ok && comments.data?.comments?.length > 0 && comments.data?.total > 0, `${comments.data?.comments?.length} / total ${comments.data?.total}`);

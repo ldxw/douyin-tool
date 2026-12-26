@@ -401,18 +401,25 @@ test('normalizeAweme keeps Live Photo video_url alongside static cover', () => {
         url_list: ['https://cdn.example.com/cover1.jpg'],
         video: {
           clip_type: 4,
-          play_addr_h264: { url_list: ['https://cdn.example.com/clip1-h264.mp4'] },
-          play_addr: { url_list: ['https://cdn.example.com/clip1.mp4'] },
+          play_addr_h264: { uri: 'v2700fgi0000clip1h264', url_list: ['https://cdn.example.com/clip1-h264.mp4'] },
+          play_addr: { uri: 'v2700fgi0000clip1', url_list: ['https://cdn.example.com/clip1.mp4'] },
         },
       },
-      { url_list: ['https://cdn.example.com/cover2.jpg'], video: { download_addr: { url_list: ['https://cdn.example.com/clip2.mp4'] } } },
+      { url_list: ['https://cdn.example.com/cover2.jpg'], video: { download_addr: { uri: 'v2700fgi0000clip2', url_list: ['https://cdn.example.com/clip2.mp4'] } } },
+      // 边界：video 对象存在但既无 url_list 也无 uri 时不应被误判为实况。
+      { url_list: ['https://cdn.example.com/cover3.jpg'], video: {} },
     ],
   });
   assert.equal(a.type, 'images');
   assert.equal(a.images[0].url, 'https://cdn.example.com/cover0.jpg');
   assert.equal(a.images[0].video_url, '');
+  assert.equal(a.images[0].video_id, '');
   assert.equal(a.images[1].video_url, 'https://cdn.example.com/clip1-h264.mp4');
+  assert.equal(a.images[1].video_id, 'v2700fgi0000clip1h264');
   assert.equal(a.images[2].video_url, 'https://cdn.example.com/clip2.mp4');
+  assert.equal(a.images[2].video_id, 'v2700fgi0000clip2');
+  assert.equal(a.images[3].video_url, '');
+  assert.equal(a.images[3].video_id, '');
 });
 
 test('hot page shell threshold stays well under a real SSR page', () => {

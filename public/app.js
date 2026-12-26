@@ -1,10 +1,10 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.12.0';
-import { buildZipBlob, crc32 } from './zip.js?v=1.12.0';
+} from './site-config-client.js?v=1.12.1';
+import { buildZipBlob, crc32 } from './zip.js?v=1.12.1';
 
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.12.1';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -230,7 +230,12 @@ function clampText(value, max) {
   return chars.length > max ? chars.slice(0, max).join('') : chars.join('');
 }
 function safeFileName(name, fallback = 'douyin-media') {
-  const clean = clampText(String(name || '').replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-').replace(/\s+/g, ' ').trim(), 80).trim();
+  const raw = String(name || '').replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '-').replace(/\s+/g, ' ').trim();
+  // Clamp the stem, never the extension: an 80-char title must still keep .mp4 / .gif.
+  const m = raw.match(/^(.*?)(\.[A-Za-z0-9]{2,5})?$/);
+  const stem = (m?.[1] || raw).trim();
+  const ext = m?.[2] || '';
+  const clean = (clampText(stem, 80).trim() || stem) + ext;
   return clean || fallback;
 }
 function awemeFileBase(a) {
@@ -560,7 +565,7 @@ async function downloadMedia(url, filename, btn = null, { quiet = false, resolve
 }
 
 async function downloadMany(items, baseName = 'douyin', btn = null) {
-  const list = (items || []).map((it) => (typeof it === 'string' ? { url: it, name: '' } : it)).filter((it) => it?.url);
+  const list = (items || []).map((it) => (typeof it === 'string' ? { url: it, name: '' } : it)).filter((it) => it?.url || it?.videoId);
   if (!list.length) { toast('没有可下载的图片', 'err'); return; }
   const total = list.length;
   const zipName = `${safeFileName(baseName, 'douyin-images')}.zip`;
@@ -591,10 +596,21 @@ async function downloadMany(items, baseName = 'douyin', btn = null) {
       job.els.name.textContent = `打包文件 ${i + 1}/${total}`;
       const label = `第 ${i + 1}/${total} 个`;
       try {
-        const blob = await dlFetch(job, list[i].url, `${label} · 连接 CDN…`, (received, size) => {
+        const progress = (received, size) => {
           const frac = size ? received / size : 0;
           paint(((i + frac) / total) * 100, `${label} · ${fmtBytes(received)}${size ? ` / ${fmtBytes(size)}` : ''}`);
-        });
+        };
+        const src = list[i].videoId ? await resolveLiveClipUrl(list[i].videoId, list[i].url) : list[i].url;
+        let blob;
+        try {
+          blob = await dlFetch(job, src, `${label} · 连接 CDN…`, progress);
+        } catch (err) {
+          // A signed clip URL may have expired mid-batch; re-sign once via video_id.
+          if (!list[i].videoId || job.canceled) throw err;
+          const fresh = await resolveLiveClipUrl(list[i].videoId, '');
+          if (!fresh || fresh === src) throw err;
+          blob = await dlFetch(job, fresh, `${label} · 重新连接 CDN…`, progress);
+        }
         if (!blob.size) throw new Error('文件为空');
         const bytes = new Uint8Array(await blob.arrayBuffer());
         entries.push({ name: list[i].name || imageFileName(baseName, list[i].url, i), chunks: [bytes], size: bytes.length, crc: crc32(bytes) });
@@ -796,14 +812,50 @@ async function mp4BlobToGifBytes(blob, job, label, fromPct, spanPct) {
   return bytes;
 }
 
-async function downloadLiveGif(url, filename, btn = null) {
-  if (!url) { toast('没有可用的实况视频', 'err'); return false; }
+// Live Photo clip URLs on Douyin CDN expire after ~1 hour (403 afterwards).
+// Resolve a fresh CORS-enabled URL from the clip's video_id right before use,
+// falling back to the signed URL only when video_id is missing.
+async function resolveLiveClipUrl(videoId, fallbackUrl = '') {
+  const vid = String(videoId || '').trim();
+  if (!vid) return fallbackUrl;
+  const got = await api(`/api/video-url?vid=${encodeURIComponent(vid)}&ratio=1080p`);
+  return got?.url || fallbackUrl;
+}
+function livePlayUrl(videoId, fallbackUrl = '') {
+  if (videoId) {
+    return `https://www.iesdouyin.com/aweme/v1/play/?video_id=${encodeURIComponent(videoId)}&ratio=1080p&line=0`;
+  }
+  return fallbackUrl || '';
+}
+// A work counts as Live Photo only when the clip has a downloadable URL or video_id.
+function hasLiveClip(img) {
+  return Boolean(img && (img.video_id || img.video_url));
+}
+async function fetchLiveClipBlob(job, item, label, onProgress) {
+  const itemObj = typeof item === 'string' ? { url: item } : item;
+  const progress = onProgress || (() => {});
+  let src = itemObj.videoId
+    ? await resolveLiveClipUrl(itemObj.videoId, itemObj.url)
+    : itemObj.url;
+  try {
+    return await dlFetch(job, src, label, progress);
+  } catch (err) {
+    if (!itemObj.videoId || job.canceled) throw err;
+    const fresh = await resolveLiveClipUrl(itemObj.videoId, '');
+    if (!fresh || fresh === src) throw err;
+    src = fresh;
+    return dlFetch(job, src, label.replace('下载实况', '重新下载实况'), progress);
+  }
+}
+
+async function downloadLiveGif(url, filename, btn = null, videoId = '') {
+  if (!url && !videoId) { toast('没有可用的实况视频', 'err'); return false; }
   const target = safeFileName(filename, 'live-photo.gif').replace(/\.mp4$/i, '.gif');
   const job = dlCreateJob(`转 GIF · ${target}`, { canPause: false, btn });
   await job.slot;
   downloadButtonStart(btn);
   try {
-    const blob = await dlFetch(job, url, '下载实况片段…', (received, total) => {
+    const blob = await fetchLiveClipBlob(job, { url, videoId }, '下载实况片段…', (received, total) => {
       const frac = total ? received / total : 0;
       paintGifJob(job, frac * 35, `下载实况片段 · ${fmtBytes(received)}${total ? ` / ${fmtBytes(total)}` : ''}`);
     });
@@ -827,7 +879,7 @@ async function downloadLiveGif(url, filename, btn = null) {
 }
 
 async function downloadLiveGifMany(items, baseName = 'live-gif', btn = null) {
-  const list = (items || []).filter((it) => it?.url);
+  const list = (items || []).filter((it) => it?.url || it?.videoId);
   if (!list.length) { toast('这组图文没有实况动态片段', 'err'); return; }
   const total = list.length;
   const zipName = `${safeFileName(baseName, 'live-gif')}.zip`;
@@ -844,7 +896,7 @@ async function downloadLiveGifMany(items, baseName = 'live-gif', btn = null) {
       const span = 100 / total;
       const label = `第 ${i + 1}/${total} 张`;
       try {
-        const blob = await dlFetch(job, list[i].url, `${label} · 下载实况…`, (r, t) => {
+        const blob = await fetchLiveClipBlob(job, list[i], `${label} · 下载实况…`, (r, t) => {
           paintGifJob(job, basePct + (t ? r / t : 0) * span * 0.35, `${label} · 下载实况 ${fmtBytes(r)}`);
         });
         const bytes = await mp4BlobToGifBytes(blob, job, label, basePct, span);
@@ -879,7 +931,7 @@ async function downloadLiveGifMany(items, baseName = 'live-gif', btn = null) {
 function liveGifItems(a) {
   const base = awemeFileBase(a);
   return (a?.images || [])
-    .map((x, i) => (x?.video_url ? { url: x.video_url, name: livePhotoGifFileName(base, i) } : null))
+    .map((x, i) => (hasLiveClip(x) ? { url: x.video_url || '', videoId: x.video_id || '', name: livePhotoGifFileName(base, i) } : null))
     .filter(Boolean);
 }
 
@@ -1032,7 +1084,7 @@ function openHistoryModal(type) {
 }
 
 /* ================= view result cache ================= */
-const VIEW_CACHE_KEY = 'dy-view-cache-v2';
+const VIEW_CACHE_KEY = 'dy-view-cache-v3';
 const VIEW_CACHE_TTL = 30 * 60 * 1000;
 function readViewCache() {
   try {
@@ -1529,15 +1581,18 @@ function videoPlayUrl(a, q) {
 function mediaHtml(a) {
   if (a.type === 'images' && a.images?.length) {
     const n = a.images.length;
-    return `<div class="image-grid${n >= 5 ? ' is-many' : ''}" data-count="${n}">${a.images.map((img, i) => `
-      <div class="img-cell${img.video_url ? ' has-live' : ''}" data-lightbox="${esc(img.url)}"${img.video_url ? ` data-video-url="${esc(img.video_url)}"` : ''} data-index="${i}">
+    return `<div class="image-grid${n >= 5 ? ' is-many' : ''}" data-count="${n}">${a.images.map((img, i) => {
+      const isLive = hasLiveClip(img);
+      return `
+      <div class="img-cell${isLive ? ' has-live' : ''}" data-lightbox="${esc(img.url)}"${isLive ? ` data-video-url="${esc(img.video_url)}" data-video-id="${esc(img.video_id || '')}"` : ''} data-index="${i}">
         <img src="${esc(img.url)}" alt="图文第 ${i + 1} 张" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
-        ${img.video_url ? `<span class="live-badge">${ICON.play} 实况</span>` : ''}
+        ${isLive ? `<span class="live-badge">${ICON.play} 实况</span>` : ''}
         <div class="img-actions">
-          ${img.video_url ? `<button class="img-mini-btn is-live" type="button" data-open-url="${esc(img.video_url)}" data-name="${esc(livePhotoFileName(awemeFileBase(a), i))}" title="下载第 ${i + 1} 张实况视频 MP4" aria-label="下载第 ${i + 1} 张实况视频">${ICON.video}</button><button class="img-mini-btn is-gif" type="button" data-download-gif="${esc(img.video_url)}" data-name="${esc(livePhotoGifFileName(awemeFileBase(a), i))}" title="转 GIF 动图下载（第 ${i + 1} 张）" aria-label="转 GIF 动图下载第 ${i + 1} 张">GIF</button>` : ''}
+          ${isLive ? `<button class="img-mini-btn is-live" type="button" data-live-mp4="${i}" data-name="${esc(livePhotoFileName(awemeFileBase(a), i))}" title="下载第 ${i + 1} 张实况视频 MP4" aria-label="下载第 ${i + 1} 张实况视频">${ICON.video}</button><button class="img-mini-btn is-gif" type="button" data-download-gif="${esc(img.video_url || '')}" data-live-index="${i}" data-name="${esc(livePhotoGifFileName(awemeFileBase(a), i))}" title="转 GIF 动图下载（第 ${i + 1} 张）" aria-label="转 GIF 动图下载第 ${i + 1} 张">GIF</button>` : ''}
           <button class="img-mini-btn" type="button" data-open-url="${esc(img.url)}" data-name="${esc(imageFileName(awemeFileBase(a), img.url, i))}" title="下载第 ${i + 1} 张原图" aria-label="下载第 ${i + 1} 张原图">${ICON.download}</button>
         </div>
-      </div>`).join('')}</div>`;
+      </div>`;
+    }).join('')}</div>`;
   }
   const previewQ = a.video?.qualities?.find((q) => q.codec === 'H.264' && !q.watermark)
     || a.video?.qualities?.[0];
@@ -1583,7 +1638,7 @@ function renderAweme(a) {
   const isKs = a.platform === 'kuaishou';
   const defaultUrl = a.video?.default_url || a.video?.qualities?.[0]?.url || '';
   const nImages = a.images?.length || 0;
-  const liveCount = (a.images || []).filter((x) => x?.video_url).length;
+  const liveCount = (a.images || []).filter(hasLiveClip).length;
   const actions = `${isImages
     ? `<button class="btn primary" type="button" data-open-all-images>${ICON.download} 下载全部 ${nImages} 张</button>
       <button class="btn ghost" type="button" data-download-all-zip>${ICON.download} 打包静态图 ZIP</button>
@@ -2624,23 +2679,25 @@ function closeModal() {
   modalLastFocus = null;
 }
 let lightboxLastFocus = null;
-function openLightbox(url, videoUrl = '') {
+function openLightbox(url, videoUrl = '', videoId = '') {
   lightboxLastFocus = document.activeElement;
+  const hasLive = Boolean(videoId || videoUrl);
   const box = document.createElement('div');
   box.className = 'lightbox';
   box.dataset.closeLightbox = '1';
-  let showVideo = !!videoUrl;
+  let showVideo = hasLive;
+  const playerSrc = livePlayUrl(videoId, videoUrl);
   const stageHtml = () => (showVideo
-    ? `<video class="lb-media" src="${esc(videoUrl)}" poster="${esc(url)}" controls autoplay loop playsinline referrerpolicy="no-referrer"></video>`
+    ? `<video class="lb-media" src="${esc(playerSrc)}" poster="${esc(url)}" controls autoplay loop playsinline referrerpolicy="no-referrer"></video>`
     : `<img class="lb-media" src="${esc(url)}" alt="预览" referrerpolicy="no-referrer">`);
   box.innerHTML = `<button class="lb-close" type="button" data-close-lightbox aria-label="关闭">${ICON.close}</button>
     <div class="lb-stage">${stageHtml()}</div>
-    ${videoUrl ? `<div class="lb-bar">
+    ${hasLive ? `<div class="lb-bar">
       <button class="btn ghost" type="button" data-lb-mode>${showVideo ? '查看原图' : '播放实况'}</button>
       <button class="btn primary" type="button" data-lb-save>${ICON.download} 下载实况 MP4</button>
       <button class="btn primary gif-btn" type="button" data-lb-gif>${ICON.image} 转 GIF 动图</button>
     </div>` : ''}
-    <div class="lb-hint">${videoUrl ? '实况照片 · 点空白处或 Esc 关闭' : '点击任意处关闭 · 长按图片保存'}</div>`;
+    <div class="lb-hint">${hasLive ? '实况照片 · 点空白处或 Esc 关闭' : '点击任意处关闭 · 长按图片保存'}</div>`;
   const stage = box.querySelector('.lb-stage');
   stage.addEventListener('click', (ev) => ev.stopPropagation());
   const bar = box.querySelector('.lb-bar');
@@ -2652,13 +2709,21 @@ function openLightbox(url, videoUrl = '') {
       bar.querySelector('[data-lb-mode]').textContent = showVideo ? '查看原图' : '播放实况';
     });
     bar.querySelector('[data-lb-save]').addEventListener('click', (ev) => {
-      const idx = Math.max(0, (state.aweme?.images || []).findIndex((x) => x?.url === url && x?.video_url === videoUrl));
-      openDirect(videoUrl, livePhotoFileName(awemeFileBase(state.aweme), idx), ev.currentTarget);
+      const idx = Math.max(0, (state.aweme?.images || []).findIndex((x) => x?.url === url && (x?.video_url === videoUrl || x?.video_id === videoId)));
+      const item = (state.aweme?.images || [])[idx] || {};
+      const vid = item.video_id || videoId;
+      const name = livePhotoFileName(awemeFileBase(state.aweme), idx);
+      if (vid) {
+        downloadMedia('', name, ev.currentTarget, { resolve: () => resolveLiveClipUrl(vid, item.video_url) });
+      } else {
+        openDirect(videoUrl, name, ev.currentTarget);
+      }
     });
     bar.querySelector('[data-lb-gif]').addEventListener('click', (ev) => {
       ev.stopPropagation();
-      const idx = Math.max(0, (state.aweme?.images || []).findIndex((x) => x?.url === url && x?.video_url === videoUrl));
-      downloadLiveGif(videoUrl, livePhotoGifFileName(awemeFileBase(state.aweme), idx), ev.currentTarget);
+      const idx = Math.max(0, (state.aweme?.images || []).findIndex((x) => x?.url === url && (x?.video_url === videoUrl || x?.video_id === videoId)));
+      const vid = (state.aweme?.images || [])[idx]?.video_id || videoId;
+      downloadLiveGif(videoUrl, livePhotoGifFileName(awemeFileBase(state.aweme), idx), ev.currentTarget, vid);
     });
   }
   document.body.appendChild(box);
@@ -2686,7 +2751,7 @@ function closeAllMenus() {
 function showImageList(urls, title = '图片直链') {
   state.imageList = urls;
   const base = awemeFileBase(state.aweme);
-  const liveCount = (state.aweme?.images || []).filter((x) => x?.video_url).length;
+  const liveCount = (state.aweme?.images || []).filter(hasLiveClip).length;
   openModal(`
     <h2 class="modal-title">${esc(title)} · ${urls.length} 张</h2>
     <p class="modal-sub">${liveCount ? `这里是静态封面图；要下载动态效果，请点下方「打包实况视频 ZIP」或在图片上点实况视频按钮。` : '逐张下载会经过本机浏览器；批量下载若被拦截，请逐张点击，或改用「打包下载 ZIP」。'}</p>
@@ -2758,7 +2823,7 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-select-post],[data-open-post],[data-download-quality],[data-open-url],[data-download-url],[data-download-image-list],[data-copy-url],[data-menu-toggle],[data-load-replies],[data-load-more-replies],[data-load-more-comments],[data-refresh-comments],[data-retry-parse],[data-retry-user],[data-retry-live],[data-select-all],[data-filter],[data-refresh-posts],[data-load-more-posts],[data-batch-clear],[data-batch-links],[data-batch-export],[data-open-batch],[data-copy-batch],[data-batch-open-all],[data-batch-copy-all],[data-batch-export-modal],[data-go-live],[data-play-live],[data-stream-quality],[data-copy-stream],[data-dm-filter],[data-close-modal],[data-close-lightbox],[data-lightbox],[data-example],[data-user-example],[data-live-example],[data-history-open],[data-history-all],[data-history-clear],[data-history-remove],[data-history-clear-modal],[data-open-all-images],[data-download-all-zip],[data-download-all-live],[data-download-all-gif],[data-download-gif],[data-jump-download],[data-toggle-sign],[data-open-cover],[data-open-audio],[data-copy-image-list]');
+  const el = e.target.closest('[data-select-post],[data-open-post],[data-download-quality],[data-open-url],[data-live-mp4],[data-download-url],[data-download-image-list],[data-copy-url],[data-menu-toggle],[data-load-replies],[data-load-more-replies],[data-load-more-comments],[data-refresh-comments],[data-retry-parse],[data-retry-user],[data-retry-live],[data-select-all],[data-filter],[data-refresh-posts],[data-load-more-posts],[data-batch-clear],[data-batch-links],[data-batch-export],[data-open-batch],[data-copy-batch],[data-batch-open-all],[data-batch-copy-all],[data-batch-export-modal],[data-go-live],[data-play-live],[data-stream-quality],[data-copy-stream],[data-dm-filter],[data-close-modal],[data-close-lightbox],[data-lightbox],[data-example],[data-user-example],[data-live-example],[data-history-open],[data-history-all],[data-history-clear],[data-history-remove],[data-history-clear-modal],[data-open-all-images],[data-download-all-zip],[data-download-all-live],[data-download-all-gif],[data-download-gif],[data-jump-download],[data-toggle-sign],[data-open-cover],[data-open-audio],[data-copy-image-list]');
   if (!el) return;
   const ds = el.dataset;
   const has = (k) => ds[k] !== undefined;
@@ -2842,10 +2907,21 @@ document.addEventListener('click', async (e) => {
     if (urls.length) downloadMany(urls, awemeFileBase(state.aweme), el);
     return;
   }
+  if (ds.liveMp4 !== undefined) {
+    const item = (state.aweme?.images || [])[Number(ds.liveMp4)];
+    if (!hasLiveClip(item)) { toast('这张图片没有实况动态片段', 'err'); return; }
+    const idx = Number(ds.liveMp4);
+    if (item.video_id) {
+      downloadMedia('', ds.name || livePhotoFileName(awemeFileBase(state.aweme), idx), el, {
+        resolve: () => resolveLiveClipUrl(item.video_id, item.video_url),
+      });
+    } else openDirect(item.video_url, ds.name || livePhotoFileName(awemeFileBase(state.aweme), idx), el);
+    return;
+  }
   if (has('downloadAllLive')) {
     const base = awemeFileBase(state.aweme);
     const items = (state.aweme?.images || [])
-      .map((x, i) => (x?.video_url ? { url: x.video_url, name: livePhotoFileName(base, i) } : null))
+      .map((x, i) => (hasLiveClip(x) ? { url: x.video_url || '', videoId: x.video_id || '', name: livePhotoFileName(base, i) } : null))
       .filter(Boolean);
     if (items.length) downloadMany(items, `${base}-实况`, el);
     else toast('这组图文没有实况动态片段', 'err');
@@ -2853,7 +2929,9 @@ document.addEventListener('click', async (e) => {
   }
   if (has('downloadImageList')) { downloadMany(state.imageList || [], awemeFileBase(state.aweme), el); return; }
   if (has('downloadGif')) {
-    downloadLiveGif(ds.downloadGif, ds.name || 'live-photo.gif', el);
+    const liveIdx = ds.liveIndex !== undefined ? (state.aweme?.images || [])[Number(ds.liveIndex)] : null;
+    const vid = liveIdx?.video_id || '';
+    downloadLiveGif(ds.downloadGif || liveIdx?.video_url || '', ds.name || 'live-photo.gif', el, vid);
     return;
   }
   if (has('downloadAllGif')) {
@@ -2873,7 +2951,7 @@ document.addEventListener('click', async (e) => {
     setTimeout(() => row.classList.remove('is-flash'), 1700);
     return;
   }
-  if (ds.lightbox) { openLightbox(ds.lightbox, ds.videoUrl || ''); return; }
+  if (ds.lightbox) { openLightbox(ds.lightbox, ds.videoUrl || '', ds.videoId || ''); return; }
   if (has('loadReplies')) {
     const cid = ds.cid;
     const box = document.querySelector(`[data-replies-for="${cid}"]`);
