@@ -410,27 +410,6 @@ export function buildQualities(video = {}) {
 // Douyin's CDN started rejecting requests without a douyin.com Referer. A
 // browser cannot forge that header, so resolve the stable play endpoint (which
 // redirects to a CDN URL that allows CORS and needs no Referer) on the Worker.
-// Explicit non-H.265 clip URLs for mobile browsers without HEVC decoding (e.g. Edge Android):
-// play_addr_h264 first, then bit_rate gears flagged !is_h265, then non-H.265 download_addr.
-// These are real H.264 transcode files, unlike re-signing a play_addr uri that is HEVC.
-export function pickLiveH264Urls(lv) {
-  if (!lv || typeof lv !== 'object') return [];
-  const out = [];
-  const pushAddr = (addr) => {
-    const list = Array.isArray(addr?.url_list) ? addr.url_list : [];
-    for (const u of list) {
-      if (typeof u === 'string' && /^https?:\/\//.test(u) && !out.includes(u) && out.length < 6) out.push(u);
-    }
-  };
-  if (lv.play_addr_h264 && !lv.play_addr_h264.is_h265) pushAddr(lv.play_addr_h264);
-  for (const br of Array.isArray(lv.bit_rate) ? lv.bit_rate : []) {
-    if (br && !br.is_h265 && !br.is_bytevc1) pushAddr(br.play_addr);
-  }
-  if (lv.play_addr && !lv.is_h265) pushAddr(lv.play_addr);
-  if (lv.download_addr && !lv.download_addr.is_h265) pushAddr(lv.download_addr);
-  return out;
-}
-
 const PLAY_RATIOS = new Set(['1080p', '720p', '540p', '480p', '360p']);
 export async function resolveVideoCdn(videoId, ratio = '1080p') {
   const vid = String(videoId || '').trim();
@@ -528,9 +507,6 @@ export function normalizeAweme(a) {
         // video_url / video_id 只在真有动态片段时非空，普通图文两者恒为空。
         video_url: hasClip ? videoUrl : '',
         video_id: hasClip ? String(videoId || '') : '',
-        // 明确非 H.265 的档位直链（play_addr_h264 → bit_rate 非 265 档 → 非 265 的 download_addr），
-        // 供不支持 HEVC 的浏览器（如安卓 Edge）在 blob 解码失败时换到真 H.264 源。
-        video_h264_urls: hasClip ? pickLiveH264Urls(lv) : [],
       };
     }),
   };

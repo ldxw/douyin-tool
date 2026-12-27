@@ -15,8 +15,7 @@ import {
   replaceConfigStrings, applySiteConfigToDocument,
 } from '../public/site-config-client.js';
 import { normalizeHotList } from '../src/lib/hot.js';
-import { pickTopicVideoId, HOT_PAGE_SHELL_BYTES, normalizeAweme, pickLiveH264Urls } from '../src/lib/douyin.js';
-import { parseStsdCodecs, inspectMp4Codecs } from '../public/mp4-codec.js';
+import { pickTopicVideoId, HOT_PAGE_SHELL_BYTES, normalizeAweme } from '../src/lib/douyin.js';
 
 test('host whitelist accepts only kuaishou properties', () => {
   for (const host of ['v.kuaishou.com', 'c.kuaishou.com', 'www.kuaishou.com', 'v.m.chenzhongtech.com', 'm.gifshow.com']) {
@@ -419,91 +418,12 @@ test('normalizeAweme keeps Live Photo video_url alongside static cover', () => {
   assert.equal(a.images[0].url, 'https://cdn.example.com/cover0.jpg');
   assert.equal(a.images[0].video_url, '');
   assert.equal(a.images[0].video_id, '');
-  assert.deepEqual(a.images[0].video_h264_urls, []);
   assert.equal(a.images[1].video_url, 'https://cdn.example.com/clip1-h264.mp4');
   assert.equal(a.images[1].video_id, 'v2700fgi0000clip1h264');
-  assert.deepEqual(a.images[1].video_h264_urls, [
-    'https://cdn.example.com/clip1-h264.mp4',
-    'https://cdn.example.com/clip1-540p-h264.mp4',
-    'https://cdn.example.com/clip1.mp4',
-  ]);
   assert.equal(a.images[2].video_url, 'https://cdn.example.com/clip2.mp4');
   assert.equal(a.images[2].video_id, 'v2700fgi0000clip2');
-  assert.deepEqual(a.images[2].video_h264_urls, ['https://cdn.example.com/clip2.mp4']);
   assert.equal(a.images[3].video_url, '');
   assert.equal(a.images[3].video_id, '');
-  assert.deepEqual(a.images[3].video_h264_urls, []);
-});
-
-test('pickLiveH264Urls skips HEVC/ByteVC1 gears, dedupes and caps at 6 URLs', () => {
-  assert.deepEqual(pickLiveH264Urls(null), []);
-  assert.deepEqual(pickLiveH264Urls({ is_h265: 1, play_addr: { url_list: ['https://cdn.example.com/hevc.mp4'] }, download_addr: { is_h265: 1, url_list: ['https://cdn.example.com/dl-hevc.mp4'] } }), []);
-  const out = pickLiveH264Urls({
-    play_addr_h264: { is_h265: 0, url_list: ['https://cdn.example.com/a.mp4', 'notaurl', 'https://cdn.example.com/b.mp4'] },
-    bit_rate: [
-      { is_h265: 1, play_addr: { url_list: ['https://cdn.example.com/hevc1.mp4'] } },
-      { is_h265: 0, is_bytevc1: 1, play_addr: { url_list: ['https://cdn.example.com/bytevc1.mp4'] } },
-      { is_h265: 0, is_bytevc1: 0, play_addr: { url_list: ['https://cdn.example.com/b.mp4', 'https://cdn.example.com/c.mp4'] } },
-      { is_h265: 0, is_bytevc1: 0, play_addr: { url_list: ['https://cdn.example.com/d.mp4', 'https://cdn.example.com/e.mp4', 'https://cdn.example.com/f.mp4', 'https://cdn.example.com/g.mp4'] } },
-    ],
-    play_addr: { url_list: ['https://cdn.example.com/fallback.mp4'] },
-  });
-  assert.deepEqual(out, [
-    'https://cdn.example.com/a.mp4',
-    'https://cdn.example.com/b.mp4',
-    'https://cdn.example.com/c.mp4',
-    'https://cdn.example.com/d.mp4',
-    'https://cdn.example.com/e.mp4',
-    'https://cdn.example.com/f.mp4',
-  ]);
-});
-
-const mp4Box = (type, ...payload) => {
-  const body = Buffer.concat(payload);
-  const hdr = Buffer.alloc(8);
-  hdr.writeUInt32BE(body.length + 8, 0);
-  hdr.write(type, 4, 'ascii');
-  return Buffer.concat([hdr, body]);
-};
-const sampleEntry = (fmt) => {
-  const hdr = Buffer.alloc(16); // 8 bytes reserved/size-prefix zeros + format
-  hdr.write(fmt, 4, 'ascii');
-  return mp4Box(fmt, hdr);
-};
-const stsdBox = (...entries) => mp4Box('stsd', Buffer.alloc(8), ...entries); // version/flags + entry_count
-
-const stsdInMoov = (...entries) => {
-  let node = stsdBox(...entries);
-  for (const type of ['stbl', 'minf', 'mdia', 'trak', 'moov']) node = mp4Box(type, node);
-  return node;
-};
-
-test('inspectMp4Codecs parses stsd box tree and distinguishes H.264 from HEVC', () => {
-  const avcMp4 = Buffer.concat([mp4Box('ftyp', Buffer.from('isomavc1mp42', 'ascii')), stsdInMoov(sampleEntry('avc1'), sampleEntry('mp4a'))]);
-  assert.deepEqual(parseStsdCodecs(avcMp4), ['avc1', 'mp4a']);
-  const avcInfo = inspectMp4Codecs(avcMp4);
-  assert.equal(avcInfo.hasAvc, true);
-  assert.equal(avcInfo.conclusive, true);
-  assert.equal(avcInfo.likelyUnsupported, false);
-
-  for (const fmt of ['hvc1', 'hev1']) {
-    const hevcMp4 = stsdInMoov(sampleEntry(fmt), sampleEntry('mp4a'));
-    const info = inspectMp4Codecs(hevcMp4);
-    assert.equal(info.hasAvc, false);
-    assert.equal(info.hasHevc, true);
-    assert.equal(info.likelyUnsupported, true, fmt);
-  }
-
-  // ftyp brand 里带 avc1 字样，但没有 stsd 视频轨：不能据此判定为 H.264 或 HEVC。
-  const brandsOnly = mp4Box('ftyp', Buffer.from('isomavc1hvc1', 'ascii'));
-  assert.equal(inspectMp4Codecs(brandsOnly).conclusive, false);
-  assert.equal(inspectMp4Codecs(brandsOnly).likelyUnsupported, false);
-
-  // 截断的 moov / 垃圾输入：不抛异常，conclusive=false。
-  for (const bad of [avcMp4.subarray(0, 40), new Uint8Array([0, 0, 0, 1, 109, 111, 111, 118]), null, new Uint8Array(0)]) {
-    const info = inspectMp4Codecs(bad);
-    assert.equal(info.likelyUnsupported, false);
-  }
 });
 
 test('hot page shell threshold stays well under a real SSR page', () => {
@@ -532,107 +452,6 @@ test('zip.js builds a store-only archive with valid headers and CRC', async () =
   assert.ok(buf.includes(Buffer.from('标题-1.jpg')));
   assert.ok(buf.includes(Buffer.from('第二张图片')));
   assert.throws(() => buildZipBlob([]), /没有内容/);
-});
-
-test('gif.js LZW round-trips across code-size boundaries and dictionary resets', async () => {
-  const { lzwEncode, encodeGif } = await import('../public/gif.js');
-  const decode = (framed) => {
-    let pos = 1;
-    const bytes = [];
-    while (framed[pos] !== 0) {
-      const len = framed[pos++];
-      for (let i = 0; i < len; i++) bytes.push(framed[pos++]);
-    }
-    let p = 0, bitBuf = 0, bitCnt = 0, codeSize = 9;
-    const readCode = () => {
-      while (bitCnt < codeSize) { bitBuf |= bytes[p++] << bitCnt; bitCnt += 8; }
-      const c = bitBuf & ((1 << codeSize) - 1);
-      bitBuf >>>= codeSize; bitCnt -= codeSize;
-      return c;
-    };
-    let dict = [];
-    const reset = () => {
-      dict = Array.from({ length: 258 }, (_, i) => (i < 256 ? [i] : null));
-      codeSize = 9;
-    };
-    reset();
-    const out = [];
-    let prev = null;
-    for (let step = 0; step < 1000000; step++) {
-      const c = readCode();
-      if (c === 256) { reset(); prev = null; continue; }
-      if (c === 257) return Uint8Array.from(out);
-      const entry = dict[c] || [...prev, prev[0]];
-      for (const b of entry) out.push(b);
-      if (prev && dict.length < 4096) {
-        dict.push([...prev, entry[0]]);
-        if (dict.length === (1 << codeSize) && codeSize < 12) codeSize++;
-      }
-      prev = entry;
-    }
-    throw new Error('missing EOI');
-  };
-  for (const n of [0, 1, 10, 255, 4096, 60000]) {
-    for (const mod of [256, 3]) {
-      const src = new Uint8Array(n);
-      let seed = n * 31 + mod;
-      for (let i = 0; i < n; i++) {
-        seed = (seed * 1103515245 + 12345) >>> 0;
-        src[i] = (seed >>> 24) % mod;
-      }
-      const dec = decode(lzwEncode(src, 8));
-      assert.equal(dec.length, src.length, `len mismatch n=${n}`);
-      assert.ok(dec.every((v, i) => v === src[i]), `byte mismatch n=${n} mod=${mod}`);
-    }
-  }
-
-  // Multi-frame GIF structure: header, logical screen, global palette, NETSCAPE loop, 2 GCE+image blocks, trailer.
-  const w = 16, h = 16;
-  const f1 = new Uint8Array(w * h * 4);
-  const f2 = new Uint8Array(w * h * 4);
-  for (let i = 0; i < w * h; i++) {
-    f1[i * 4] = 250; f1[i * 4 + 3] = 255;
-    f2[i * 4 + 2] = 200; f2[i * 4 + 3] = 255;
-  }
-  const gif = encodeGif([f1, f2], w, h, [10, 12]);
-  assert.equal(Buffer.from(gif.subarray(0, 6)).toString('ascii'), 'GIF89a');
-  assert.equal(gif.readUInt16LE ? gif.readUInt16LE(6) : (gif[6] | (gif[7] << 8)), w);
-  assert.equal(gif[gif.length - 1], 0x3b);
-  assert.ok(Buffer.from(gif).includes(Buffer.from('NETSCAPE2.0')));
-});
-
-test('gif.js global palette keeps saturated colors and distinct frames stay distinct', async () => {
-  const { encodeGif } = await import('../public/gif.js');
-  const w = 48, h = 48;
-  const makeFrame = (shift) => {
-    const px = new Uint8Array(w * h * 4);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const o = (y * w + x) * 4;
-        const inBox = x >= shift && x < shift + 10 && y >= 10 && y < 20;
-        px[o] = inBox ? 255 : 60;
-        px[o + 1] = inBox ? 30 : 180;
-        px[o + 2] = inBox ? 20 : 90;
-        px[o + 3] = 255;
-      }
-    }
-    return px;
-  };
-  const gif = encodeGif([makeFrame(2), makeFrame(26)], w, h, [8, 8]);
-  // Logical screen descriptor starts at byte 6; packed field at byte 10 has GCT flag 0x80.
-  const packed = gif[10];
-  assert.ok(packed & 0x80, 'global color table flag set');
-  const gctBytes = 3 * (2 ** ((packed & 7) + 1));
-  const pal = gif.subarray(13, 13 + gctBytes);
-  const colors = new Set();
-  let saturated = 0;
-  for (let i = 0; i < gctBytes; i += 3) {
-    const r = pal[i], g = pal[i + 1], b = pal[i + 2];
-    colors.add(`${r},${g},${b}`);
-    if (Math.max(r, g, b) - Math.min(r, g, b) > 80) saturated += 1;
-  }
-  assert.ok(saturated >= 2, `expected saturated palette entries, got ${saturated}`);
-  assert.ok(colors.size >= 2);
 });
 
 test('package-release extracts the matching CHANGELOG section and filters local artifacts', async () => {

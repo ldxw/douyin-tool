@@ -388,8 +388,6 @@ svg { display: block; }
 .img-mini-btn:hover { background: var(--accent); }
 .img-mini-btn.is-live { background: rgba(254, 44, 85, .88); }
 .img-mini-btn.is-live:hover { background: var(--accent); }
-.img-mini-btn.is-gif { background: rgba(217, 119, 6, .92); font-size: 10px; font-weight: 800; letter-spacing: .2px; }
-.img-mini-btn.is-gif:hover { background: #d97706; }
 .img-mini-btn svg { width: 15px; height: 15px; }
 .live-badge {
   position: absolute; left: 6px; top: 6px; z-index: 2; pointer-events: none;
@@ -401,10 +399,9 @@ svg { display: block; }
 .live-badge svg { width: 10px; height: 10px; }
 @media (hover: none) {
   .img-cell .img-actions { opacity: 1; transform: none; }
-  .img-cell.has-live .img-mini-btn:not(.is-live):not(.is-gif) { display: none; }
+  .img-cell.has-live .img-mini-btn:not(.is-live) { display: none; }
 }
 .live-btn { background: linear-gradient(135deg, #fe2c55, #ff6b5e); border-color: transparent; color: #fff; }
-.btn.ghost.gif-btn, .btn.primary.gif-btn { background: linear-gradient(135deg, #f59e0b, #ea580c); border-color: transparent; color: #fff; }
 
 .info-col { min-width: 0; display: flex; flex-direction: column; }
 .author-row { display: flex; align-items: center; gap: 11px; }

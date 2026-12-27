@@ -323,8 +323,7 @@ export function createApi({ cache, clientIp }) {
     if (path === '/api/aweme') {
       const id = (url.searchParams.get('id') || '').trim();
       if (!/^\d{8,}$/.test(id)) return json({ error: '作品 ID 不正确' }, 400);
-      // v4 key: entries carry per-image video_h264_urls (non-HEVC bitrate ladder) for GIF fallback.
-      const data = await readThrough(`aweme:v4:${id}`, 600, () => getAweme(id), url.searchParams.get('fresh') === '1');
+      const data = await readThrough(`aweme:v5:${id}`, 600, () => getAweme(id), url.searchParams.get('fresh') === '1');
       return json(data);
     }
 
