@@ -1,10 +1,10 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.12.1';
-import { buildZipBlob, crc32 } from './zip.js?v=1.12.1';
+} from './site-config-client.js?v=1.12.2';
+import { buildZipBlob, crc32 } from './zip.js?v=1.12.2';
 
-const APP_VERSION = '1.12.1';
+const APP_VERSION = '1.12.2';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -489,45 +489,50 @@ async function dlFetch(job, source, stage = '', onProgress = null) {
     if (onProgress) onProgress(received, total);
     else dlProgress(job, received, total);
   };
-  const res = await fetch(source, { mode: 'cors', credentials: 'omit', cache: 'no-store', signal: job.controller.signal });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const total = Number(res.headers.get('content-length') || 0);
-  const type = res.headers.get('content-type') || 'application/octet-stream';
-  report(0, total);
-  job.armIdle();
-  if (!res.body?.getReader) {
-    const blob = await res.blob();
-    report(blob.size, blob.size);
-    return blob;
-  }
-  const reader = res.body.getReader();
-  const chunks = [];
-  let received = 0;
-  let last = 0;
-  for (;;) {
-    if (job.canceled) throw new DOMException('canceled', 'AbortError');
-    // Pausing just stops pulling: the stream applies backpressure and the
-    // network settles instead of buffering the whole file in memory.
-    if (job.paused) {
-      job.clearIdle();
-      await new Promise((wake) => { job.resume = wake; });
-      job.armIdle();
-    }
-    const { done, value } = await reader.read();
+  try {
+    const res = await fetch(source, { mode: 'cors', credentials: 'omit', cache: 'no-store', signal: job.controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const total = Number(res.headers.get('content-length') || 0);
+    const type = res.headers.get('content-type') || 'application/octet-stream';
+    report(0, total);
     job.armIdle();
-    if (done) break;
-    if (value?.length) {
-      chunks.push(value);
-      received += value.length;
-      if (performance.now() - last > 240) {
-        report(received, total);
-        last = performance.now();
+    if (!res.body?.getReader) {
+      const blob = await res.blob();
+      report(blob.size, blob.size);
+      return blob;
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    let last = 0;
+    for (;;) {
+      if (job.canceled) throw new DOMException('canceled', 'AbortError');
+      // Pausing just stops pulling: the stream applies backpressure and the
+      // network settles instead of buffering the whole file in memory.
+      if (job.paused) {
+        job.clearIdle();
+        await new Promise((wake) => { job.resume = wake; });
+        job.armIdle();
+      }
+      const { done, value } = await reader.read();
+      if (done) break;
+      job.armIdle();
+      if (value?.length) {
+        chunks.push(value);
+        received += value.length;
+        if (performance.now() - last > 240) {
+          report(received, total);
+          last = performance.now();
+        }
       }
     }
+    const blob = new Blob(chunks, { type });
+    report(total || blob.size, total || blob.size);
+    return blob;
+  } finally {
+    // Never let the 30s network idle timer fire during post-processing (GIF encode etc.).
+    job.clearIdle();
   }
-  const blob = new Blob(chunks, { type });
-  report(total || blob.size, total || blob.size);
-  return blob;
 }
 
 async function downloadMedia(url, filename, btn = null, { quiet = false, resolve = null, stage = '', pauseable = null, label = '' } = {}) {
@@ -600,17 +605,7 @@ async function downloadMany(items, baseName = 'douyin', btn = null) {
           const frac = size ? received / size : 0;
           paint(((i + frac) / total) * 100, `${label} · ${fmtBytes(received)}${size ? ` / ${fmtBytes(size)}` : ''}`);
         };
-        const src = list[i].videoId ? await resolveLiveClipUrl(list[i].videoId, list[i].url) : list[i].url;
-        let blob;
-        try {
-          blob = await dlFetch(job, src, `${label} · 连接 CDN…`, progress);
-        } catch (err) {
-          // A signed clip URL may have expired mid-batch; re-sign once via video_id.
-          if (!list[i].videoId || job.canceled) throw err;
-          const fresh = await resolveLiveClipUrl(list[i].videoId, '');
-          if (!fresh || fresh === src) throw err;
-          blob = await dlFetch(job, fresh, `${label} · 重新连接 CDN…`, progress);
-        }
+        const blob = await fetchLiveClipBlob(job, list[i], `${label} · 连接 CDN…`, progress);
         if (!blob.size) throw new Error('文件为空');
         const bytes = new Uint8Array(await blob.arrayBuffer());
         entries.push({ name: list[i].name || imageFileName(baseName, list[i].url, i), chunks: [bytes], size: bytes.length, crc: crc32(bytes) });
@@ -718,12 +713,30 @@ async function extractVideoFrames(blob, job, onFrac) {
       await new Promise((resolve, reject) => {
         let nextIdx = 0;
         let lastMediaTime = -1;
-        const timer = setTimeout(() => { video.pause(); reject(new Error('视频抽帧超时')); }, 25000);
+        let settled = false;
+        const onEnded = () => {
+          if (settled) return;
+          if (nextIdx === 0) {
+            settle(reject, new Error('视频未解码出画面'));
+            return;
+          }
+          while (nextIdx < count) { grab(); nextIdx += 1; }
+          onFrac?.(1);
+          settle(resolve);
+        };
+        const settle = (done, arg) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          video.removeEventListener('ended', onEnded);
+          video.pause();
+          done(arg);
+        };
+        const timer = setTimeout(() => settle(reject, new Error('视频抽帧超时')), 25000);
         const onFrame = (_now, meta) => {
+          if (settled) return;
           if (job.canceled) {
-            clearTimeout(timer);
-            video.pause();
-            reject(new DOMException('canceled', 'AbortError'));
+            settle(reject, new DOMException('canceled', 'AbortError'));
             return;
           }
           const mt = meta.mediaTime ?? video.currentTime;
@@ -738,25 +751,17 @@ async function extractVideoFrames(blob, job, onFrac) {
             onFrac?.(nextIdx / count);
           }
           if (nextIdx >= count || mt >= duration - 0.03 || video.ended) {
-            clearTimeout(timer);
-            video.pause();
             while (nextIdx < count) { grab(); nextIdx += 1; }
-            resolve();
+            onFrac?.(1);
+            settle(resolve);
             return;
           }
           video.requestVideoFrameCallback(onFrame);
         };
-        video.addEventListener('ended', () => {
-          clearTimeout(timer);
-          if (nextIdx > 0 && nextIdx <= count) {
-            while (nextIdx < count) { grab(); nextIdx += 1; }
-            onFrac?.(1);
-            resolve();
-          }
-        }, { once: true });
+        video.addEventListener('ended', onEnded);
         video.playbackRate = Math.min(4, Math.max(2, duration / 2.5));
         video.requestVideoFrameCallback(onFrame);
-        video.play().catch((err) => { clearTimeout(timer); reject(err); });
+        video.play().catch((err) => settle(reject, err));
       });
     } else {
       for (let i = 0; i < count; i++) {
@@ -782,20 +787,33 @@ async function extractVideoFrames(blob, job, onFrac) {
 
 function encodeGifInWorker({ frames, delays, width, height }, job, onFrac) {
   return new Promise((resolve, reject) => {
+    if (job.controller.signal.aborted) {
+      reject(new DOMException('canceled', 'AbortError'));
+      return;
+    }
     const worker = new Worker(`/gif-worker.js?v=${APP_VERSION}`, { type: 'module' });
+    let settled = false;
     const cleanup = () => {
+      clearTimeout(timer);
       worker.terminate();
       job.controller.signal.removeEventListener('abort', onAbort);
     };
-    const onAbort = () => { cleanup(); reject(new DOMException('canceled', 'AbortError')); };
+    const finish = (done, arg) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      done(arg);
+    };
+    const timer = setTimeout(() => finish(reject, new Error('GIF 编码超时')), 90000);
+    const onAbort = () => finish(reject, new DOMException('canceled', 'AbortError'));
     job.controller.signal.addEventListener('abort', onAbort);
     worker.onmessage = (ev) => {
       const msg = ev.data || {};
       if (msg.type === 'progress') onFrac?.(msg.value);
-      else if (msg.type === 'done') { cleanup(); resolve(new Uint8Array(msg.buffer)); }
-      else if (msg.type === 'error') { cleanup(); reject(new Error(msg.message || 'GIF 编码失败')); }
+      else if (msg.type === 'done') finish(resolve, new Uint8Array(msg.buffer));
+      else if (msg.type === 'error') finish(reject, new Error(msg.message || 'GIF 编码失败'));
     };
-    worker.onerror = (err) => { cleanup(); reject(new Error(err.message || 'GIF 线程异常')); };
+    worker.onerror = (err) => finish(reject, new Error(err.message || 'GIF 线程异常'));
     worker.postMessage({ id: 1, frames, delays, width, height }, frames);
   });
 }
@@ -834,18 +852,30 @@ function hasLiveClip(img) {
 async function fetchLiveClipBlob(job, item, label, onProgress) {
   const itemObj = typeof item === 'string' ? { url: item } : item;
   const progress = onProgress || (() => {});
-  let src = itemObj.videoId
-    ? await resolveLiveClipUrl(itemObj.videoId, itemObj.url)
-    : itemObj.url;
-  try {
-    return await dlFetch(job, src, label, progress);
-  } catch (err) {
-    if (!itemObj.videoId || job.canceled) throw err;
-    const fresh = await resolveLiveClipUrl(itemObj.videoId, '');
-    if (!fresh || fresh === src) throw err;
-    src = fresh;
-    return dlFetch(job, src, label.replace('下载实况', '重新下载实况'), progress);
+  const retryLabel = label.includes('下载实况') ? label.replace('下载实况', '重新下载实况') : `${label}（重试）`;
+  // Try the original play_addr_h264 link first (saves /api/video-url quota);
+  // if it expired (403) or failed and we have video_id, re-sign a fresh one.
+  if (itemObj.url) {
+    let firstErr;
+    try {
+      return await dlFetch(job, itemObj.url, label, progress);
+    } catch (err) {
+      if (job.canceled || !itemObj.videoId) throw err;
+      firstErr = err;
+    }
+    try {
+      const fresh = await resolveLiveClipUrl(itemObj.videoId, '');
+      if (fresh && fresh !== itemObj.url) return await dlFetch(job, fresh, retryLabel, progress);
+    } catch (err2) {
+      if (job.canceled) throw err2;
+      throw new Error(`${firstErr?.message || '直连失败'}，重签也失败：${err2?.message || '未知错误'}`);
+    }
+    throw firstErr;
   }
+  if (!itemObj.videoId) throw new Error('没有可用的实况地址');
+  const fresh = await resolveLiveClipUrl(itemObj.videoId, '');
+  if (!fresh) throw new Error('未获取到实况直链');
+  return dlFetch(job, fresh, label, progress);
 }
 
 async function downloadLiveGif(url, filename, btn = null, videoId = '') {
@@ -860,17 +890,19 @@ async function downloadLiveGif(url, filename, btn = null, videoId = '') {
       paintGifJob(job, frac * 35, `下载实况片段 · ${fmtBytes(received)}${total ? ` / ${fmtBytes(total)}` : ''}`);
     });
     const bytes = await mp4BlobToGifBytes(blob, job, '正在转换', 35, 65);
+    if (job.canceled) throw new DOMException('canceled', 'AbortError');
     dlSaveBlob(new Blob([bytes], { type: 'image/gif' }), target);
     dlDropJob(job, { message: `已保存 GIF（${fmtBytes(bytes.length)}）`, delay: 1800 });
     return true;
   } catch (err) {
-    if (job.canceled || err?.name === 'AbortError') {
+    if (job.canceled) {
       dlDropJob(job, { message: '已取消' });
       toast('已取消 GIF 转换', 'ok');
       return false;
     }
-    dlDropJob(job, { ok: false, message: `失败：${err?.message || '未知错误'}`, delay: 2600 });
-    toast(`转 GIF 失败：${err?.message || '未知错误'}`, 'err');
+    const reason = err?.name === 'AbortError' ? '下载超时（30 秒无数据），请重试' : (err?.message || '未知错误');
+    dlDropJob(job, { ok: false, message: `失败：${reason}`, delay: 2600 });
+    toast(`转 GIF 失败：${reason}`, 'err');
     return false;
   } finally {
     job.clearIdle();
@@ -889,9 +921,10 @@ async function downloadLiveGifMany(items, baseName = 'live-gif', btn = null) {
   const entries = [];
   let done = 0;
   let failed = 0;
+  let firstErrMsg = '';
   try {
     for (let i = 0; i < total; i++) {
-      if (job.canceled) break;
+      if (job.canceled || job.controller.signal.aborted) break;
       const basePct = (i / total) * 100;
       const span = 100 / total;
       const label = `第 ${i + 1}/${total} 张`;
@@ -905,6 +938,12 @@ async function downloadLiveGifMany(items, baseName = 'live-gif', btn = null) {
       } catch (err) {
         if (job.canceled) break;
         failed += 1;
+        const reason = err?.name === 'AbortError' ? '下载超时' : (err?.message || '未知错误');
+        if (!firstErrMsg) firstErrMsg = reason;
+        if (job.controller.signal.aborted) {
+          firstErrMsg = firstErrMsg || '下载中断';
+          break;
+        }
       }
       paintGifJob(job, (i + 1) / total * 100, `已转好 ${done}/${total} 张${failed ? `，失败 ${failed} 张` : ''}`);
     }
@@ -913,13 +952,17 @@ async function downloadLiveGifMany(items, baseName = 'live-gif', btn = null) {
       toast(`已取消，已完成 ${done} 张未打包`, 'ok');
       return;
     }
-    if (!entries.length) throw new Error('全部转换失败');
+    if (!entries.length) throw new Error(firstErrMsg ? `全部转换失败（${firstErrMsg}）` : '全部转换失败');
     paintGifJob(job, 100, '正在生成 ZIP…');
     dlSaveBlob(buildZipBlob(entries), zipName);
-    const summary = `已保存 ${done} 张 GIF${failed ? `，${failed} 张失败` : ''}`;
-    dlDropJob(job, { message: `${zipName} · ${summary}`, delay: 2000 });
+    const summary = `已保存 ${done} 张 GIF${failed ? `，${failed} 张失败（${firstErrMsg}）` : ''}`;
+    dlDropJob(job, { message: `${zipName} · ${summary}`, delay: 2600 });
     toast(summary, failed ? 'err' : 'ok');
   } catch (err) {
+    if (job.canceled) {
+      dlDropJob(job, { message: '已取消' });
+      return;
+    }
     dlDropJob(job, { ok: false, message: `打包失败：${err?.message || '未知错误'}`, delay: 2600 });
     toast(`GIF 打包失败：${err?.message || '未知错误'}`, 'err');
   } finally {
