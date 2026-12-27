@@ -1,11 +1,11 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.12.5';
-import { buildZipBlob, crc32 } from './zip.js?v=1.12.5';
-import { inspectMp4Codecs } from './mp4-codec.js?v=1.12.5';
+} from './site-config-client.js?v=1.12.6';
+import { buildZipBlob, crc32 } from './zip.js?v=1.12.6';
+import { inspectMp4Codecs } from './mp4-codec.js?v=1.12.6';
 
-const APP_VERSION = '1.12.5';
+const APP_VERSION = '1.12.6';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -728,30 +728,43 @@ async function extractVideoFrames(source, job, onFrac, { crossOrigin = false } =
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const grab = () => {
+    const grab = (delayOverride = delayCs) => {
       ctx.drawImage(video, 0, 0, w, h);
       frames.push(ctx.getImageData(0, 0, w, h).data.buffer);
-      delays.push(delayCs);
+      delays.push(Math.max(2, Math.min(500, Math.round(delayOverride))));
     };
 
     if (video.requestVideoFrameCallback) {
-      // Sequential playback via requestVideoFrameCallback: every callback carries
-      // a freshly decoded frame (seeking in 80ms steps collapses onto the same keyframe).
+      // Capture one distinct decoded frame per rVFC callback and derive per-frame delay
+      // from mediaTime deltas. Never duplicate the same frame to fill a target count —
+      // repeating identical frames makes the GIF look static after the first few frames.
       await new Promise((resolve, reject) => {
         let nextIdx = 0;
         let lastMediaTime = -1;
+        let lastGrabMt = -1;
+        const grabbedMts = [];
         let settled = false;
+        const finishFrames = () => {
+          if (grabbedMts.length === 1) {
+            delays[0] = Math.max(2, Math.round((duration / 10) * 100));
+          } else {
+            for (let i = 0; i < grabbedMts.length; i++) {
+              const nextMt = i + 1 < grabbedMts.length ? grabbedMts[i + 1] : Math.min(duration, grabbedMts[i] + (grabbedMts[i] - grabbedMts[i - 1]));
+              delays[i] = Math.max(2, Math.round(Math.max(0, nextMt - grabbedMts[i]) * 100));
+            }
+          }
+          onFrac?.(1);
+          settle(resolve);
+        };
         const onEnded = () => {
           if (settled) return;
-          if (nextIdx === 0) {
+          if (frames.length === 0) {
             const err = new Error('视频未解码出画面');
             err.decodeFailed = true;
             settle(reject, err);
             return;
           }
-          while (nextIdx < count) { grab(); nextIdx += 1; }
-          onFrac?.(1);
-          settle(resolve);
+          finishFrames();
         };
         const onVideoError = () => {
           settle(reject, decodeError(video.error?.code || 3));
@@ -766,6 +779,7 @@ async function extractVideoFrames(source, job, onFrac, { crossOrigin = false } =
           done(arg);
         };
         const timer = setTimeout(() => {
+          if (frames.length > 0) { finishFrames(); return; }
           const err = new Error('视频抽帧超时');
           err.decodeFailed = true;
           settle(reject, err);
@@ -782,22 +796,23 @@ async function extractVideoFrames(source, job, onFrac, { crossOrigin = false } =
             return;
           }
           lastMediaTime = mt;
-          while (nextIdx < count && mt >= nextIdx * step - 0.015) {
-            grab();
-            nextIdx += 1;
-            onFrac?.(nextIdx / count);
-          }
-          if (nextIdx >= count || mt >= duration - 0.03 || video.ended) {
-            while (nextIdx < count) { grab(); nextIdx += 1; }
-            onFrac?.(1);
-            settle(resolve);
+          if (mt >= duration + 0.05 && frames.length > 0) {
+            finishFrames();
             return;
+          }
+          // Keep roughly GIF_FPS sampling on long clips without duplicating frames.
+          if (lastGrabMt < 0 || mt - lastGrabMt >= step * 0.8 || video.ended) {
+            grab();
+            grabbedMts.push(mt);
+            lastGrabMt = mt;
+            onFrac?.(Math.min(1, mt / duration));
+            if (video.ended) { finishFrames(); return; }
           }
           video.requestVideoFrameCallback(onFrame);
         };
         video.addEventListener('ended', onEnded);
         video.addEventListener('error', onVideoError);
-        video.playbackRate = Math.min(4, Math.max(2, duration / 2.5));
+        video.playbackRate = 1;
         video.requestVideoFrameCallback(onFrame);
         video.play().catch((err) => {
           if (err?.name === 'NotSupportedError' && err.decodeFailed === undefined) err.decodeFailed = true;

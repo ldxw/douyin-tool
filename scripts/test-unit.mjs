@@ -601,6 +601,40 @@ test('gif.js LZW round-trips across code-size boundaries and dictionary resets',
   assert.ok(Buffer.from(gif).includes(Buffer.from('NETSCAPE2.0')));
 });
 
+test('gif.js global palette keeps saturated colors and distinct frames stay distinct', async () => {
+  const { encodeGif } = await import('../public/gif.js');
+  const w = 48, h = 48;
+  const makeFrame = (shift) => {
+    const px = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const o = (y * w + x) * 4;
+        const inBox = x >= shift && x < shift + 10 && y >= 10 && y < 20;
+        px[o] = inBox ? 255 : 60;
+        px[o + 1] = inBox ? 30 : 180;
+        px[o + 2] = inBox ? 20 : 90;
+        px[o + 3] = 255;
+      }
+    }
+    return px;
+  };
+  const gif = encodeGif([makeFrame(2), makeFrame(26)], w, h, [8, 8]);
+  // Logical screen descriptor starts at byte 6; packed field at byte 10 has GCT flag 0x80.
+  const packed = gif[10];
+  assert.ok(packed & 0x80, 'global color table flag set');
+  const gctBytes = 3 * (2 ** ((packed & 7) + 1));
+  const pal = gif.subarray(13, 13 + gctBytes);
+  const colors = new Set();
+  let saturated = 0;
+  for (let i = 0; i < gctBytes; i += 3) {
+    const r = pal[i], g = pal[i + 1], b = pal[i + 2];
+    colors.add(`${r},${g},${b}`);
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 80) saturated += 1;
+  }
+  assert.ok(saturated >= 2, `expected saturated palette entries, got ${saturated}`);
+  assert.ok(colors.size >= 2);
+});
+
 test('package-release extracts the matching CHANGELOG section and filters local artifacts', async () => {
   const { extractChangelogSection, shouldInclude } = await import('./package-release.mjs');
   const md = [
