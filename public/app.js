@@ -1,10 +1,10 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.13.0';
-import { buildZipBlob, crc32 } from './zip.js?v=1.13.0';
+} from './site-config-client.js?v=1.16.0';
+import { buildZipBlob, crc32 } from './zip.js?v=1.16.0';
 
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.16.0';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -120,7 +120,11 @@ const FALLBACK_LIVE = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://ww
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /* ---------- platforms ---------- */
-const PLATFORM_LABEL = { douyin: '抖音', kuaishou: '快手' };
+const PLATFORM_LABEL = {
+  douyin: '抖音', kuaishou: '快手', bilibili: 'B站', xiaohongshu: '小红书', weibo: '微博', xigua: '西瓜/头条',
+  pipigx: '皮皮搞笑', pipixia: '皮皮虾', zuiyou: '最右',
+  jimeng: '即梦AI', doubao: '豆包AI', netease: '网易云音乐',
+};
 const KS_INPUT_RE = /kuaishou\.com|gifshow\.com|chenzhongtech\.com/i;
 const DY_INPUT_RE = /douyin\.com|iesdouyin\.com/i;
 const platName = (p) => PLATFORM_LABEL[p] || '抖音';
@@ -888,7 +892,7 @@ function restoreViewCache(name) {
     if (name === 'parse' && entry.aweme?.id) {
       // Older cached payloads predate video_id and contain CDN URLs that now
       // need a Referer; refetch instead of restoring a broken preview.
-      if (entry.aweme.type !== 'images' && !entry.aweme.video?.video_id) {
+      if (!['images', 'music'].includes(entry.aweme.type) && !entry.aweme.video?.video_id) {
         dropViewCache('parse');
         return false;
       }
@@ -1337,26 +1341,49 @@ function ratioForResolution(value) {
 // Douyin's CDN now rejects browser requests without a douyin.com Referer,
 // which a page cannot forge. This endpoint redirects to a CDN URL that does
 // not need it, and that URL is CORS-enabled for Blob downloads.
+function proxiedMediaUrl(a, url) {
+  if (!url) return '';
+  if (['douyin', 'kuaishou', 'bilibili'].includes(a?.platform)) return url;
+  return `/api/media/proxy?url=${encodeURIComponent(url)}`;
+}
+
 function videoPlayUrl(a, q) {
   if (a?.platform === 'kuaishou') return q?.url || a?.video?.default_url || '';
+  if (a?.platform && a.platform !== 'douyin') return proxiedMediaUrl(a, q?.url || a?.video?.default_url || '');
   const vid = q?.video_id || a?.video?.video_id || '';
   if (!vid) return q?.url || a?.video?.default_url || '';
   const ratio = ratioForResolution(q?.resolution || a?.video?.height || 1080);
   return `https://www.iesdouyin.com/aweme/v1/play/?video_id=${encodeURIComponent(vid)}&ratio=${ratio}&line=0`;
 }
 
+function musicAudioUrl(a) {
+  return proxiedMediaUrl(a, a?.music?.url || '');
+}
+
 function mediaHtml(a) {
+  if (a.type === 'music') {
+    const poster = proxiedMediaUrl(a, a.cover?.url || a.music?.cover || '');
+    const audioSrc = musicAudioUrl(a);
+    return `<div class="video-frame music-frame">
+      ${poster ? `<img src="${esc(poster)}" alt="${esc(a.desc || '歌曲封面')}" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">` : ''}
+      <div class="music-player-bar">
+        <span class="media-badge">${ICON.music} 音乐</span>
+        <audio controls preload="metadata" src="${esc(audioSrc)}"></audio>
+      </div>
+    </div>`;
+  }
   if (a.type === 'images' && a.images?.length) {
     const n = a.images.length;
     return `<div class="image-grid${n >= 5 ? ' is-many' : ''}" data-count="${n}">${a.images.map((img, i) => {
       const isLive = hasLiveClip(img);
+      const imgSrc = proxiedMediaUrl(a, img.url);
       return `
-      <div class="img-cell${isLive ? ' has-live' : ''}" data-lightbox="${esc(img.url)}"${isLive ? ` data-video-url="${esc(img.video_url)}" data-video-id="${esc(img.video_id || '')}"` : ''} data-index="${i}">
-        <img src="${esc(img.url)}" alt="图文第 ${i + 1} 张" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
+      <div class="img-cell${isLive ? ' has-live' : ''}" data-lightbox="${esc(imgSrc)}"${isLive ? ` data-video-url="${esc(img.video_url)}" data-video-id="${esc(img.video_id || '')}"` : ''} data-index="${i}">
+        <img src="${esc(imgSrc)}" alt="图文第 ${i + 1} 张" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
         ${isLive ? `<span class="live-badge">${ICON.play} 实况</span>` : ''}
         <div class="img-actions">
           ${isLive ? `<button class="img-mini-btn is-live" type="button" data-live-mp4="${i}" data-name="${esc(livePhotoFileName(awemeFileBase(a), i))}" title="下载第 ${i + 1} 张实况视频 MP4" aria-label="下载第 ${i + 1} 张实况视频">${ICON.video}</button>` : ''}
-          <button class="img-mini-btn" type="button" data-open-url="${esc(img.url)}" data-name="${esc(imageFileName(awemeFileBase(a), img.url, i))}" title="下载第 ${i + 1} 张原图" aria-label="下载第 ${i + 1} 张原图">${ICON.download}</button>
+          <button class="img-mini-btn" type="button" data-open-url="${esc(imgSrc)}" data-name="${esc(imageFileName(awemeFileBase(a), img.url, i))}" title="下载第 ${i + 1} 张原图" aria-label="下载第 ${i + 1} 张原图">${ICON.download}</button>
         </div>
       </div>`;
     }).join('')}</div>`;
@@ -1364,26 +1391,28 @@ function mediaHtml(a) {
   const previewQ = a.video?.qualities?.find((q) => q.codec === 'H.264' && !q.watermark)
     || a.video?.qualities?.[0];
   const src = videoPlayUrl(a, previewQ);
+  const poster = proxiedMediaUrl(a, a.cover?.url || '');
   if (!src) {
-    return `<div class="video-frame"><img src="${esc(a.cover?.url || '')}" alt="封面" style="width:100%;height:100%;object-fit:contain" referrerpolicy="no-referrer"></div>`;
+    return `<div class="video-frame"><img src="${esc(poster)}" alt="封面" style="width:100%;height:100%;object-fit:contain" referrerpolicy="no-referrer"></div>`;
   }
   return `<div class="video-frame">
-    <video src="${esc(src)}" poster="${esc(a.cover?.url || '')}" controls playsinline preload="metadata" referrerpolicy="no-referrer"></video>
+    <video src="${esc(src)}" poster="${esc(poster)}" controls playsinline preload="metadata" referrerpolicy="no-referrer"></video>
     <span class="media-badge">${ICON.video} 视频</span>
   </div>`;
 }
 
 function qualityMenuHtml(a) {
   const qs = a.video?.qualities || [];
-  const isKs = a.platform === 'kuaishou';
+  const isDirectItem = a.platform !== 'douyin';
+  const cdnDirect = ['kuaishou', 'bilibili'].includes(a.platform);
   return `<div class="dropdown">
     <button class="btn primary" type="button" data-menu-toggle>
       ${ICON.download} 下载视频 ${ICON.chevron}
     </button>
     <div class="menu" data-menu>
-      <div class="menu-title">官方画质 · 直连${platName(a.platform)} CDN</div>
-      ${qs.map((q) => (isKs
-        ? `<button class="menu-item" type="button" data-download-url="${esc(q.url)}" data-name="${esc(qualityFileName(awemeFileBase(a), q))}">
+      <div class="menu-title">${cdnDirect ? `官方画质 · 直连${platName(a.platform)} CDN` : (a.platform === 'douyin' ? '官方画质 · 无平台水印' : '官方画质 · 服务端中转下载')}</div>
+      ${qs.map((q) => (isDirectItem
+        ? `<button class="menu-item" type="button" data-download-url="${esc(proxiedMediaUrl(a, q.url))}" data-name="${esc(qualityFileName(awemeFileBase(a), q))}">
         <span><span class="mi-label">${esc(q.label || '原画')}</span><br><span class="mi-meta">无平台水印${q.resolution ? ` · ${q.resolution}p` : ''}</span></span>
         <span class="mi-icon">${ICON.download}</span>
       </button>`
@@ -1391,7 +1420,7 @@ function qualityMenuHtml(a) {
         <span><span class="mi-label">${esc(q.label || '默认画质')}</span><br><span class="mi-meta">${q.watermark ? '带水印' : '无水印'}${q.bitrate ? ` · ${q.bitrate} kbps` : ''}</span></span>
         <span class="mi-icon">${ICON.download}</span>
       </button>`)).join('')}
-      <button class="menu-item" type="button" data-copy-url="${esc(videoPlayUrl(a, qs[0]) || a.video?.default_url || '')}">
+      <button class="menu-item" type="button" data-copy-url="${esc(proxiedMediaUrl(a, qs[0]?.url || a.video?.default_url || ''))}">
         <span><span class="mi-label">复制默认直链</span><br><span class="mi-meta">可粘贴到下载工具</span></span>
         <span class="mi-icon">${ICON.copy}</span>
       </button>
@@ -1402,20 +1431,31 @@ function qualityMenuHtml(a) {
 function renderAweme(a) {
   const author = a.author || {};
   const isImages = a.type === 'images';
+  const isMusic = a.type === 'music';
   const isKs = a.platform === 'kuaishou';
   const defaultUrl = a.video?.default_url || a.video?.qualities?.[0]?.url || '';
   const nImages = a.images?.length || 0;
   const liveCount = (a.images || []).filter(hasLiveClip).length;
-  const actions = `${isImages
-    ? `<button class="btn primary" type="button" data-open-all-images>${ICON.download} 下载全部 ${nImages} 张</button>
-      <button class="btn ghost" type="button" data-download-all-zip>${ICON.download} 打包静态图 ZIP</button>
-      ${liveCount ? `<button class="btn primary live-btn" type="button" data-download-all-live title="实况动态片段（MP4）打包下载">${ICON.video} 打包实况视频 ZIP（${liveCount}）</button>` : ''}`
-    : qualityMenuHtml(a)}
+  const copyDefault = proxiedMediaUrl(a, defaultUrl);
+  const copySharePlay = a.platform && a.platform !== 'douyin'
+    ? proxiedMediaUrl(a, defaultUrl)
+    : (videoPlayUrl(a, a.video?.qualities?.find((q) => q.codec === 'H.264' && !q.watermark) || a.video?.qualities?.[0]) || copyDefault || proxiedMediaUrl(a, a.cover?.url || ''));
+  const actions = `${isMusic
+    ? `<button class="btn primary" type="button" data-open-audio>${ICON.download} 下载音频</button>
+      <button class="btn ghost" type="button" data-copy-url="${esc(musicAudioUrl(a))}">${ICON.link} 复制音频直链</button>`
+    : isImages
+      ? `<button class="btn primary" type="button" data-open-all-images>${ICON.download} 下载全部 ${nImages} 张</button>
+        <button class="btn ghost" type="button" data-download-all-zip>${ICON.download} 打包静态图 ZIP</button>
+        ${liveCount ? `<button class="btn primary live-btn" type="button" data-download-all-live title="实况动态片段（MP4）打包下载">${ICON.video} 打包实况视频 ZIP（${liveCount}）</button>` : ''}`
+      : qualityMenuHtml(a)}
     <button class="btn ghost" type="button" data-open-cover>${ICON.image} 封面</button>
-    ${a.music?.url ? `<button class="btn ghost" type="button" data-open-audio>${ICON.music} 音频</button>` : ''}
-    <button class="btn ghost" type="button" data-copy-url="${esc(videoPlayUrl(a, a.video?.qualities?.find((q) => q.codec === 'H.264' && !q.watermark) || a.video?.qualities?.[0]) || defaultUrl || a.cover?.url || '')}">${ICON.link} 复制直链</button>
+    ${a.music?.url && !isMusic ? `<button class="btn ghost" type="button" data-open-audio>${ICON.music} 音频</button>` : ''}
+    ${isMusic ? '' : `<button class="btn ghost" type="button" data-copy-url="${esc(copySharePlay)}">${ICON.link} 复制直链</button>`}
     <a class="btn ghost" href="${esc(a.share_url || '#')}" target="_blank" rel="noopener noreferrer">${ICON.play} 原作品</a>
   `;
+
+  const tagClass = { douyin: 'dy', kuaishou: 'ks', bilibili: 'bili', xiaohongshu: 'xhs', weibo: 'weibo', xigua: 'xigua', pipigx: 'ppgx', pipixia: 'ppxia', zuiyou: 'zy', jimeng: 'jm', doubao: 'db', netease: 'wy' }[a.platform] || 'dy';
+  const showComments = ['douyin', 'kuaishou'].includes(a.platform);
 
   $('#result').innerHTML = `
     <article class="result-card">
@@ -1424,8 +1464,8 @@ function renderAweme(a) {
         <div class="author-row">
           ${avatarTag(author.avatar, author.nickname, 's44')}
           <div class="author-name">
-            <h3>${esc(author.nickname || `${platName(a.platform)}用户`)} <span class="plat-tag ${a.platform === 'kuaishou' ? 'ks' : 'dy'}">${platName(a.platform)}</span></h3>
-            <p>${author.unique_id ? `${platName(a.platform)}号 ${esc(author.unique_id)}` : (author.eid ? `ID ${esc(author.eid)}` : `@${esc((author.sec_uid || '').slice(0, 14))}`)}</p>
+            <h3>${esc(author.nickname || `${platName(a.platform)}用户`)} <span class="plat-tag ${tagClass}">${platName(a.platform)}</span></h3>
+            <p>${author.unique_id ? `${platName(a.platform)}号 ${esc(author.unique_id)}` : (author.eid ? `ID ${esc(author.eid)}` : (author.sec_uid ? `@${esc(author.sec_uid.slice(0, 14))}` : `${platName(a.platform)}创作者`))}</p>
           </div>
         </div>
         ${a.desc ? `<p class="desc">${esc(a.desc)}</p>` : ''}
@@ -1436,31 +1476,31 @@ function renderAweme(a) {
           <div class="stat"><b>${fmt(a.stats?.share)}</b><span>分享</span></div>
         </div>
         <div class="action-row">${actions}</div>
-        ${a.music?.url ? `<div class="audio-box">
-          ${a.music.cover ? `<img class="audio-cover" src="${esc(a.music.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">` : `<span class="audio-cover" style="display:grid;place-items:center;color:var(--muted)">${ICON.music}</span>`}
+        ${a.music?.url && !isMusic ? `<div class="audio-box">
+          ${a.music.cover ? `<img class="audio-cover" src="${esc(proxiedMediaUrl(a, a.music.cover))}" alt="" loading="lazy" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">` : `<span class="audio-cover" style="display:grid;place-items:center;color:var(--muted)">${ICON.music}</span>`}
           <div class="audio-meta"><b>${esc(a.music.title || '原声')}</b><span>${esc(a.music.author || '音频')}</span></div>
-          <audio controls preload="none" src="${esc(a.music.url)}"></audio>
-          <button class="icon-btn" type="button" data-open-url="${esc(a.music.url)}" data-name="${esc(awemeFileBase(a))}-音频.mp3" title="下载音频" aria-label="下载音频">${ICON.download}</button>
+          <audio controls preload="none" src="${esc(musicAudioUrl(a))}"></audio>
+          <button class="icon-btn" type="button" data-open-url="${esc(musicAudioUrl(a))}" data-name="${esc(awemeFileBase(a))}-音频.${esc(a.music.ext || 'mp3')}" title="下载音频" aria-label="下载音频">${ICON.download}</button>
         </div>` : ''}
         <div class="meta-line">
           ${Number(a.stats?.play) > 0 ? `<span>${ICON.eye} ${fmt(a.stats.play)} 播放</span>` : ''}
           <span>${ICON.comment} ${fmt(a.stats?.comment)} 评论</span>
           ${a.create_time ? `<span>${ICON.refresh} ${esc(fmtTime(a.create_time))}</span>` : ''}
-          <span>${isImages ? `${ICON.image} 图文 · ${nImages} 张` : `${ICON.video} ${a.video?.qualities?.length || 0} 档画质`}</span>
+          <span>${isMusic ? `${ICON.music} 音乐${a.music?.bitrate ? ` · ${Math.round(a.music.bitrate / 1000)}kbps` : ''}` : (isImages ? `${ICON.image} 图文 · ${nImages} 张` : `${ICON.video} ${a.video?.qualities?.length || 0} 档画质`)}</span>
           <span>ID ${esc(a.id)}</span>
         </div>
       </div>
     </article>
-    <section class="comments-card" id="comments-card">
+    ${showComments ? `<section class="comments-card" id="comments-card">
       <div class="comments-head">
         <h3>评论 <span class="count" id="comment-count">${fmt(a.stats?.comment)}</span></h3>
         <button class="text-btn" type="button" data-refresh-comments>${ICON.refresh} 刷新</button>
       </div>
       <div id="comment-list"><div class="comment-empty">正在加载评论…</div></div>
-    </section>`;
+    </section>` : ''}`;
   state.aweme = a;
   syncJumpDownload();
-  loadComments(a.id, true);
+  if (showComments) loadComments(a.id, true);
 }
 
 async function loadAweme(id, historyValue = '', platform = '', preloaded = null) {
@@ -1475,8 +1515,13 @@ async function loadAweme(id, historyValue = '', platform = '', preloaded = null)
   syncJumpDownload();
   beginLoading();
   try {
-    const a = preloaded || (platform === 'kuaishou'
-      ? await api(`/api/ks/photo?id=${encodeURIComponent(id)}`)
+    const detailApi = {
+      kuaishou: '/api/ks/photo', bilibili: '/api/bili/video', xiaohongshu: '/api/xhs/note', weibo: '/api/weibo/status', xigua: '/api/xigua/video',
+      pipigx: '/api/pipigx/post', pipixia: '/api/pipixia/item', zuiyou: '/api/zuiyou/post',
+      jimeng: '/api/jimeng/item', doubao: '/api/doubao/post', netease: '/api/netease/song',
+    }[platform];
+    const a = preloaded || (detailApi
+      ? await api(`${detailApi}?q=${encodeURIComponent(id)}&id=${encodeURIComponent(id)}`)
       : await api(`/api/aweme?id=${encodeURIComponent(id)}`));
     renderAweme(a);
     saveViewCache('parse', { input: historyValue || state.lastParseText || '', aweme: a });
@@ -1484,8 +1529,8 @@ async function loadAweme(id, historyValue = '', platform = '', preloaded = null)
       historyAdd({
         type: 'parse',
         value: historyValue,
-        label: a.author?.nickname || `${a.type === 'images' ? '图文' : '视频'} · ${a.id}`,
-        sub: `${platName(a.platform)}${a.type === 'images' ? '图文' : '视频'} · ${historyShort(a.desc || a.id)}`,
+        label: a.author?.nickname || `${a.type === 'music' ? '音乐' : (a.type === 'images' ? '图文' : '视频')} · ${a.id}`,
+        sub: `${platName(a.platform)}${a.type === 'music' ? '音乐' : (a.type === 'images' ? '图文' : '视频')} · ${historyShort(a.desc || a.id)}`,
       });
     }
     setTimeout(() => $('#result')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
@@ -1501,7 +1546,7 @@ async function loadAweme(id, historyValue = '', platform = '', preloaded = null)
 async function doParse(text = null) {
   const input = $('#parse-input');
   const value = String(text ?? input.value ?? '').trim();
-  if (!value) { toast('先粘贴一条抖音或快手的分享口令 / 链接', 'err'); input.focus(); return; }
+  if (!value) { toast('先粘贴一条抖音、快手、B站、小红书、微博、西瓜/头条、皮皮搞笑、皮皮虾、最右、即梦AI、豆包AI 或网易云音乐的分享口令 / 链接', 'err'); input.focus(); return; }
   state.lastParseText = value;
   const historyValue = historyUrlFromInput(value);
   showError($('#parse-error'), '');
@@ -1520,7 +1565,7 @@ async function doParse(text = null) {
     });
     const platform = parsed.platform || 'douyin';
     const preloaded = parsed.data || null;
-    if (parsed.type === 'video') {
+    if (parsed.type === 'video' || parsed.type === 'images' || parsed.type === 'music') {
       await loadAweme(parsed.id, historyValue, platform, preloaded);
     } else if (parsed.type === 'user') {
       switchView('user');
@@ -1647,6 +1692,7 @@ function renderComments() {
 }
 
 async function loadComments(id, reset = false, { fresh = false } = {}) {
+  if (!['douyin', 'kuaishou'].includes(state.aweme?.platform)) return;
   if (state.comments.loading) return;
   if (!reset && !state.comments.hasMore) return;
   const cursor = reset ? 0 : state.comments.cursor;
@@ -2516,9 +2562,9 @@ function showImageList(urls, title = '图片直链') {
     <p class="modal-sub">${liveCount ? `这里是静态封面图；要下载动态效果，请点下方「打包实况视频 ZIP」或在图片上点实况视频按钮。` : '逐张下载会经过本机浏览器；批量下载若被拦截，请逐张点击，或改用「打包下载 ZIP」。'}</p>
     <div class="modal-list image-list">
       ${urls.map((u, i) => `<div class="modal-item">
-        <img src="${esc(u)}" alt="第 ${i + 1} 张" loading="lazy" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
+        <img src="${esc(proxiedMediaUrl(state.aweme, u))}" alt="第 ${i + 1} 张" loading="lazy" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
         <div class="mi-title">第 ${i + 1} 张</div>
-        <button class="btn ghost small" type="button" data-download-url="${esc(u)}" data-name="${esc(imageFileName(base, u, i))}">${ICON.download} 下载</button>
+        <button class="btn ghost small" type="button" data-download-url="${esc(proxiedMediaUrl(state.aweme, u))}" data-name="${esc(imageFileName(base, u, i))}">${ICON.download} 下载</button>
         <button class="btn ghost small" type="button" data-copy-url="${esc(u)}">${ICON.copy}</button>
       </div>`).join('')}
     </div>
@@ -2646,23 +2692,24 @@ document.addEventListener('click', async (e) => {
   }
   if (has('openCover')) {
     const a = state.aweme;
-    openDirect(a?.cover?.url || '', `${awemeFileBase(a)}-封面.jpg`, el);
+    openDirect(proxiedMediaUrl(a, a?.cover?.url || ''), `${awemeFileBase(a)}-封面.jpg`, el);
     return;
   }
   if (has('openAudio')) {
     const a = state.aweme;
-    openDirect(a?.music?.url || '', `${awemeFileBase(a)}-音频.mp3`, el);
+    openDirect(musicAudioUrl(a), `${awemeFileBase(a)}-音频.${a?.music?.ext || 'mp3'}`, el);
     return;
   }
   if (has('openAllImages')) {
     const urls = (state.aweme?.images || []).map((x) => x.url).filter(Boolean);
-    if (urls.length === 1) openDirect(urls[0], imageFileName(awemeFileBase(state.aweme), urls[0], 0), el);
+    if (urls.length === 1) openDirect(proxiedMediaUrl(state.aweme, urls[0]), imageFileName(awemeFileBase(state.aweme), urls[0], 0), el);
     else if (urls.length) showImageList(urls, '下载全部图片');
     return;
   }
   if (has('downloadAllZip')) {
-    const urls = (state.aweme?.images || []).map((x) => x.url).filter(Boolean);
-    if (urls.length) downloadMany(urls, awemeFileBase(state.aweme), el);
+    const base = awemeFileBase(state.aweme);
+    const items = (state.aweme?.images || []).filter((x) => x.url).map((x, i) => ({ url: proxiedMediaUrl(state.aweme, x.url), name: imageFileName(base, x.url, i) }));
+    if (items.length) downloadMany(items, base, el);
     return;
   }
   if (ds.liveMp4 !== undefined) {
@@ -2685,7 +2732,7 @@ document.addEventListener('click', async (e) => {
     else toast('这组图文没有实况动态片段', 'err');
     return;
   }
-  if (has('downloadImageList')) { downloadMany(state.imageList || [], awemeFileBase(state.aweme), el); return; }
+  if (has('downloadImageList')) { downloadMany((state.imageList || []).map((u) => proxiedMediaUrl(state.aweme, u)), awemeFileBase(state.aweme), el); return; }
   if (has('jumpDownload')) {
     const row = $('.result-card .action-row');
     if (!row) return;

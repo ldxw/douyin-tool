@@ -1,12 +1,12 @@
 # 小窝工具箱 · DK Tools
 
-> 抖音 / 快手，一键解析。作品、图文、评论、账号、直播，Cloudflare Workers / EdgeOne + 零依赖前端，游客模式，无需登录。
+> 抖音 / 快手 / B站 / 小红书 / 微博 / 西瓜头条 / 皮皮搞笑 / 皮皮虾 / 最右 / 即梦 AI / 豆包 AI / 网易云音乐，一键解析。Cloudflare Workers / EdgeOne + 零依赖前端，游客模式，无需登录。
 
 **在线站点：<https://dk-toolc.aixlin.de/>**
 
-小窝工具箱是一个可直接部署在 **Cloudflare Workers 免费版** 或 **EdgeOne（海外 / 国内 Makers）** 的抖音 / 快手解析站：分享口令 / 作品链接解析、多画质视频、封面、音频、单图 / 多图图文、层级评论、账号首屏作品、批量直链、直播间多画质与（抖音）实时弹幕。同一套前端与 API 形状同时支持 Cloudflare Workers 与 EdgeOne 部署，并服务抖音、快手两个平台，平台差异收敛在两个数据层里。
+小窝工具箱是一个可直接部署在 **Cloudflare Workers 免费版** 或 **EdgeOne（海外 / 国内 Makers）** 的多平台解析站：抖音、快手、B站、小红书、微博、西瓜视频 / 今日头条、皮皮搞笑、皮皮虾、最右、即梦 AI、豆包 AI 的作品解析下载与网易云音乐单曲音频下载，以及抖音 / 快手的多画质视频、封面、音频、层级评论、账号首屏作品、批量直链、直播间多画质与（抖音）实时弹幕。同一套前端与 API 形状同时支持 Cloudflare Workers 与 EdgeOne 部署，平台差异收敛在各自的数据层模块里。
 
-前端是零依赖的原生 HTML / CSS / JS，浅色 / 深色主题、320px 起的响应式布局；媒体字节直连平台 CDN，不经过 Worker 转发。Worker 只做签名（抖音）、SSR 解析（快手）、JSON 归一化和「视频直链解析」这一步轻量跳转。
+前端是零依赖的原生 HTML / CSS / JS，浅色 / 深色主题、320px 起的响应式布局。抖音、快手、B站媒体直连平台 CDN；小红书、微博、西瓜 / 头条、皮皮搞笑、皮皮虾、最右、即梦 AI、豆包 AI、网易云音乐媒体经同源 `/api/media/proxy` 流式中转以绕过跨域与 Referer 限制。
 
 ## 来源与致谢
 
@@ -24,6 +24,21 @@
 | 直播间画面 / 在线人数 | ✅ | ✅ 含 HLS / FLV 与观众数 |
 | 直播弹幕 | ✅ | ✖ 网关只接受 App 内客户端 |
 
+另外七个平台支持「作品 + 图文」解析与下载（不支持账号主页、评论、直播）：
+
+| 平台 | 支持链接形态 | 解析方式与媒体 | 已知边界 |
+| --- | --- | --- | --- |
+| B站 | `bilibili.com/video/BV…`、`/video/av…`（含 `?p=` 分 P）、`b23.tv` 短链、纯 BV/av 号 | `view` + `playurl` 接口；视频与封面直连 B站 CDN | 游客 HTML5 通道最高 720P，多段 `durl` 只取第 1 段；触发 412 风控需稍后重试 |
+| 小红书 | `/explore/{id}`、`/discovery/item/{id}`（含 `xsec_token`）、`xhslink.com` 短链、24 位笔记 ID | 抓页面 `__INITIAL_STATE__`（无需登录态 Cookie），视频取 H.264 流或原片 key；媒体走 `/api/media/proxy` | 不带 `xsec_token` 直接要求登录；境外 IP 会被 302 分流到 `rednote.com`（国际版强制登录），建议部署在国内可达节点并粘贴 App 分享的完整链接 |
+| 微博 | 正文链接（`/{uid}/{bid}`、`/status/{mid}`）、`/tv/show/{oid}`、`t.cn` 短链、`fid=` 链接 | 自动通过访客通行证（`genvisitor` / `incarnate` 取 `SUB`/`SUBP`）访问 `m.weibo.cn/statuses/show` 与 `weibo.com/ajax/statuses/show`；`tv/show` 走 `tv/api/component`；媒体走 `/api/media/proxy` | 不支持纯图文无 bid 外链等极冷门形态；游客接口偶有限流 |
+| 西瓜 / 头条 | `ixigua.com/{id}`、`toutiao.com/video|article/{id}`、16–20 位纯 ID、分享短链 | 免登录调 `m.toutiao.com/i{id}/info/` 取 `play_auth_token_v2` 预签名凭证，向火山 VOD `GetPlayInfo` 换取多清晰度无水印 MP4；页面 `RENDER_DATA` 与 PC 详情兜底；媒体走 `/api/media/proxy` | 纯文字头条文章返回提示；仅带图文的头条文章按图集返回 |
+| 皮皮搞笑 | `h5.pipigx.com/pp/post/{pid}`、`ippzone.com` 链接、带 `?pid=&mid=` 链接、纯 `pid` | 免登录调 `h5.pipigx.com/ppapi/share/fetch_content` 取 `urlsrc` 无水印流与多档画质、`imgs` 多档图片；媒体走 `/api/media/proxy` | 已删除或私密帖子返回 404；图文原图若上游只给 540 档则按最高可用档位返回 |
+| 皮皮虾 | `h5.pipix.com/ppx/item/{id}`、`/item/{id}`、`h5.pipix.com/s/…` 短链、`cell_id` 链接、纯作品 ID | `h5.pipix.com/ppx/item/{id}` 的 `RENDER_DATA` 与 `api.pipix.com/bds/cell/cell_comment/` 双源互补，优先 `video_high` 无水印 MP4 与 `item_id_str`；媒体走 `/api/media/proxy` | 图片帖依赖 `note.multi_image`；部分纯文字帖无媒体会返回解析失败 |
+| 最右 | `izuiyou.com/?pid={pid}`（含 `www.` / `redirect` 形式）、`xiaochuankeji.cn` 分享链接、纯 `pid` | 免登录 `POST share.xiaochuankeji.cn/planck/share/post/detail_h5` 取 `videos` 无水印视频与 `origin` 原图；媒体走 `/api/media/proxy` | 直链带 `auth_key` 时效签名，详情缓存 300 秒；不含纯文字帖媒体 |
+| 即梦 AI | `jimeng.jianying.com/ai-tool/detail/{id}`（含 `?item_id=`）、`v.jimeng.aiseet.atry.com` 短链、纯作品 ID | 免登录 `POST jimeng.jianying.com/mweb/v1/get_item_info` 取无水印视频（多档）与 AI 生图原图；接口要求会话时自动获取游客 Cookie 重试，用户无需配置 Cookie；媒体走 `/api/media/proxy` | 不支持草稿或未发布任务 ID（上游报 `itemId not exist` 时换已发布作品链接）；视频 CDN `vlabvod.com`、图片 CDN `byteimg.com` |
+| 豆包 AI | `doubao.com/thread/{id}`、`?share_id=` / `?video_id=` 链接、纯 `share_id` | 后端自动获取并缓存 10 分钟游客 `ttwid`，按首字母路由 `alice` / `collection` / `bookmark` / `im` / `snapshot` 分享接口并以分享页 SSR 数据兜底；图片经 `get_file_url` 签名原图；视频解码 `qAAB` `main_url` 并过滤水印地址；媒体走 `/api/media/proxy` | 用户侧无需任何 Cookie；极少数纯生成视频未附带公开 `fallback_api` 时，需在服务端配置可选环境变量 `DOUBAO_COOKIE`（登录 Cookie）才能换原画；分享已失效返回 404/502 |
+| 网易云音乐 | `music.163.com/song?id={id}`、`/song/{id}`、`163cn.tv` 短链、纯歌曲 ID | 免登录 `POST interface3.music.163.com/api/v3/song/detail` 取歌曲详情，经典 `/api/song/enhance/player/url` 取 320k（备选 128k）MP3 直链与歌词；前端出音乐卡片（封面 + 播放器 + 下载音频），媒体走 `/api/media/proxy` | 只支持单曲，不支持歌单 / 电台 / MV；MP3 直链 `expi` 约 1200 秒，详情缓存 600 秒 |
+
 快手侧全部走 `c.kuaishou.com` 的 SSR 分享页与 H5 接口，不依赖签名：
 
 - 作品：`/fw/photo/{eid}` 的 `window.INIT_STATE`；
@@ -36,7 +51,7 @@
 ## 功能
 
 - **热榜**：抖音热门话题榜（`/api/hot`），5 分钟更新，热度值 / 爆热新沸角标 / 复制关键词；点任意一条会定位该话题的代表作品，直接在「作品」里解析（`/api/hot/topic`），定位不到才跳抖音原站。
-- **一键解析**：一个输入框判断平台——粘贴抖音分享口令、`v.douyin.com` 短链、`douyin.com/video|note` 链接，或快手 `v.kuaishou.com` / `www.kuaishou.com/f/` 短链，直接出作品、账号或直播间结果，不需要先选平台再选类型。
+- **一键解析**：一个输入框自动识别平台——粘贴抖音、快手、B站、小红书、微博、西瓜 / 头条、皮皮搞笑、皮皮虾、最右、即梦 AI、豆包 AI 的分享口令或链接，或网易云音乐单曲链接，直接出作品 / 图文 / 音乐（抖音与快手另支持账号、直播间）结果，不需要先选平台再选类型。
 - **作品解析**：识别作品 ID，`?full=1` 一次往返同时返回「解析结果 + 详情」。
 - **视频**：封面、原声、15 档官方画质（H.264 / H.265 / 带水印原片），可预览或下载。
 - **图文**：单图 / 多图网格、图片预览、逐张下载、全部图片下载、静态图打包 ZIP 下载（浏览器内 `zip.js` 生成，带进度与暂停 / 取消）；抖音实况照片（Live Photo）会识别每张图的 `video_url` 动态片段，灯箱自动循环预览实况视频，支持单张下载实况 MP4 或一键「打包实况视频 ZIP」（静态封面原图下载仍保留）。快手图集（`HORIZONTAL_ATLAS` / `VERTICAL_ATLAS`）按 `ext_params.atlas.{cdn, list, size}` 还原全部原图（webp，逐张独立宽高），不再只出封面那一张。移动端 5 张起网格切 3 列（方图裁切），结果卡片上方出现「去下载」按钮，一键滚到操作区并高亮。
@@ -50,7 +65,7 @@
 - **本地历史与缓存**：最近解析记录、30 分钟结果缓存只存在浏览器 `localStorage`，刷新或从下载页返回可恢复。
 - **游客模式**：匿名 Cookie 种子池轮换、失败重试、自动降级，不需要登录任何平台。
 - **一次请求拿到结果**：`POST /api/parse?full=1` 把「解析短链 + 取详情」合并成一次往返；快手短链解析结果缓存 30 分钟，作品详情缓存 10 分钟，账号查询后预热前 3 条作品，评论随解析预热，重复打开基本是边缘缓存命中。
-- **安全边界**：只接受抖音 / 快手域名（`isKuaishouHost` 精确到子域，拒绝 `evil-kuaishou.com` 这类后缀伪装）；抖音短链逐跳校验、最多 4 跳、总预算 15 秒；请求体 16KB 上限；只读接口拒绝非 GET/HEAD；按 IP 150 次/分钟轻量限流；500 不泄漏堆栈；页面 CSP 限制 `script-src` / `object-src` / `frame-ancestors`。
+- **安全边界**：只接受已接入平台的域名（各平台 `is*Host` 严格后缀匹配，拒绝 `evil-kuaishou.com`、`bilibili.com.evil.dev` 这类伪装）；短链逐跳校验重定向目标域名；`/api/media/proxy` 同样只允许白名单媒体域名并逐跳校验，拒绝开放代理与 SSRF；请求体 16KB 上限；只读接口拒绝非 GET/HEAD；按 IP 150 次/分钟轻量限流；500 不泄漏堆栈；页面 CSP 限制 `script-src` / `object-src` / `frame-ancestors`。
 
 ## 性能
 
@@ -82,6 +97,17 @@ douyin-tool/
 │  └─ lib/
 │     ├─ douyin.js        # 抖音接口、签名请求、数据归一化、域名白名单
 │     ├─ kuaishou.js      # 快手 SSR 解析、H5 评论接口、findDeep 取值
+│     ├─ bilibili.js      # B站 BV/av/分 P 解析、view/playurl 接口、b23.tv 短链
+│     ├─ xiaohongshu.js   # 小红书笔记解析（__INITIAL_STATE__）与 xhslink 短链
+│     ├─ weibo.js         # 微博正文 / tv/show / fid 解析与 t.cn 短链
+│     ├─ toutiao.js       # 西瓜视频 / 今日头条作品解析与多路兜底
+│     ├─ pipigx.js        # 皮皮搞笑作品 / 图文免登录解析（fetch_content）
+│     ├─ pipixia.js       # 皮皮虾作品免登录解析（RENDER_DATA + API 双源）
+│     ├─ zuiyou.js        # 最右作品 / 图文免登录解析（detail_h5）
+│     ├─ jimeng.js         # 即梦 AI 视频 / AI 生图免登录解析（get_item_info）
+│     ├─ doubao.js         # 豆包 AI 对话分享解析（游客 ttwid + 分享接口 + qAAB 解码 + 图片签名）
+│     ├─ netease.js        # 网易云音乐单曲免登录解析（歌曲详情 + 320k MP3 直链 + 歌词）
+│     ├─ parse-utils.js   # 各扩展平台共用的域名白名单、URL 提取与短链跟随工具
 │     ├─ abogus.js        # a_bogus（SM3 / RC4 / 自定义 Base64）
 │     ├─ secsdk.js        # x-secsdk-web-signature
 │     ├─ sm3.js / md5.js  # 纯 JS 哈希
@@ -106,7 +132,7 @@ douyin-tool/
 ├─ scripts/
 │  ├─ mint-seeds.mjs      # 用 Playwright 刷新游客 Cookie（npm run seed）
 │  ├─ mint-toolbox-seed.mjs # 铸新 ck 推送到外部工具站插件落盘
-│  ├─ test-api.mjs        # 28 项真实作品 / 账号 / 直播 / 快手端到端测试
+│  ├─ test-api.mjs        # 50+ 项真实作品 / 账号 / 直播 / 快手 / 新四平台端到端测试
 │  ├─ test-unit.mjs       # 纯函数单测（链接解析、域名白名单）
 │  ├─ lint.mjs            # 语法 / 资源版本号 / CHANGELOG 版本条目 / 调试日志 / CSP 守卫
 │  ├─ package-release.mjs # 生成 GitHub Release 部署 zip 与 CHANGELOG 更新日志正文
@@ -205,8 +231,8 @@ npm run test:e2e    # 真实数据端到端（需先 npm run dev-cf）
 ```
 
 - **lint**：`node --check` 扫 `src/`、`scripts/`、`edge-functions/`、`edgeone-site/`、`public/*.js`；校验 `index.html` 的 `?v=` 与 `package.json` 版本一致；禁止请求路径代码里出现 `console.log`；确认 `_headers` 与 `edgeone.json` 的 CSP 关键指令没被改动。
-- **单测**：`parseKuaishouUrl` 的 5 种页面形态、`toKuaishouPage` 的 host 重写、`isKuaishouHost` 拒绝后缀伪装，全部离线可跑。
-- **端到端 28 项**：抖音健康检查、作品 / 直播链接解析、15 档画质、`video_id`、`/api/video-url`、非法画质、图文、评论富媒体、二级回复、账号资料 / 作品、直播；快手解析、作品、`full=1` 单次往返、评论、评论字段形状、二级回复、裸快手号的引导错误、参数校验；以及非抖音链接、伪域名、超长文本、分块 60KB、405 等安全用例。
+- **单测**：离线纯函数测试（`node:test`），覆盖快手页面形态与 host 重写、各扩展平台的域名白名单反例、口令中 URL 提取（剥离中文标点与后续文案）、BV/av 与分 P、小红书笔记路径与 `xsec_token`、微博 fid/mid/bid、西瓜与头条 ID 提取、皮皮搞笑 `pid/mid`、皮皮虾长链 / `cell_id` 与最右 `pid` 解析、即梦 / 豆包 / 网易云域名白名单与链接解析、豆包 `qAAB` AES-CBC 解密向量与水印地址过滤，以及站点配置合并、热榜归一化、实况字段与 ZIP 构建。
+- **端到端**：抖音健康检查、作品 / 直播链接解析、多档画质、`video_id`、`/api/video-url`、非法画质、图文、评论富媒体、二级回复、账号资料 / 作品、直播；快手解析、作品、`full=1` 单次往返、评论、二级回复与参数校验；扩展平台的 B站实时榜单作品 `full=1` 与 `/api/bili/video`、小红书 / 微博 / 西瓜的「200 成功或结构化平台错误（非 500 INTERNAL）」断言、皮皮搞笑 / 皮皮虾 / 最右的真实作品 `full=1`、详情接口、参数守卫与媒体代理拉流验证；以及非平台链接、伪域名、超长文本、分块 60KB、405 等安全用例。
 
 测试对象是公开作品与公开账号，快照类断言只用稳定字段（不比对点赞数）；直播间下播时接口仍可访问，不判定为故障。
 
@@ -648,15 +674,26 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 | GET | `/api/ks/live?id=&fresh=` | 快手直播，`id` 为分享链接或 `web_rid` |
 | GET | `/api/ks/comments?id=&cursor=` | 快手一级评论（`cursor` 为 `pcursor`） |
 | GET | `/api/ks/replies?id=&comment_id=&cursor=` | 快手二级回复 |
+| GET | `/api/bili/video?id=&p=` | B站视频（`id` 为 BV/av 号或视频 URL，`p` 为分 P 序号） |
+| GET | `/api/xhs/note?q=` | 小红书笔记（`q` 为笔记链接、24 位 ID 或分享口令） |
+| GET | `/api/weibo/status?q=` | 微博作品（`q` 为正文 / tv 链接、fid:、mid: 或 bid） |
+| GET | `/api/xigua/video?q=` | 西瓜 / 头条作品（`q` 为作品链接、16–20 位 ID 或分享口令） |
+| GET | `/api/pipigx/post?q=` | 皮皮搞笑帖子（`q` 为帖子链接、纯 `pid` 或分享口令） |
+| GET | `/api/pipixia/item?q=` | 皮皮虾作品（`q` 为作品链接、纯作品 ID 或分享口令） |
+| GET | `/api/zuiyou/post?q=` | 最右帖子（`q` 为带 `pid` 链接、纯 `pid` 或分享口令） |
+| GET | `/api/jimeng/item?q=` | 即梦 AI 作品（`q` 为作品链接、纯作品 ID 或分享口令，视频或 AI 生图） |
+| GET | `/api/doubao/post?q=` | 豆包 AI 分享（`q` 为分享链接、纯 `share_id` 或分享口令；可选环境变量 `DOUBAO_COOKIE` 用于少数无公开播放信息的视频换原画） |
+| GET | `/api/netease/song?q=` | 网易云音乐单曲（`q` 为单曲链接、纯歌曲 ID 或分享口令） |
+| GET | `/api/media/proxy?url=` | 白名单媒体流式中转（带平台 Referer、透传 Range、返回 `access-control-allow-origin: *`；白名单后缀含 `byteimg.com`、`zjcdn.com`、`vlabvod.com`、`doubaocdn.com`、`doubao.com`、`music.126.net`、`music.163.com` 及各扩展平台 CDN） |
 
 错误统一返回 `{ "error": "...", "code": "..." }`，HTTP 状态码对应 400 / 404 / 405 / 413 / 429 / 502 / 504。
 
-## 为什么媒体不走服务器
+## 媒体直连与中转
 
-- 作品视频、封面、音频、图文的 CDN 直链在浏览器直接打开 / 播放；Worker 只返回签名后的 JSON，不转发媒体字节。
-- 抖音视频 CDN 会拒绝不带 `Referer: https://www.douyin.com/` 的请求，浏览器页面无法伪造这个头。因此预览使用 `iesdouyin.com/aweme/v1/play/` 播放端点，下载前由 `/api/video-url` 解析出最终 CDN 地址；该地址允许跨域且不校验 Referer。
+- 抖音、快手与 B站：视频、封面、音频、图文的 CDN 直链允许跨域且带 `Access-Control-Allow-Origin: *`，在浏览器直接播放与下载，不消耗 Worker 流量。
+- 抖音视频部分 CDN 地址会拒绝不带 `Referer: https://www.douyin.com/` 的请求，浏览器页面无法伪造这个头。因此预览使用 `iesdouyin.com/aweme/v1/play/` 播放端点，下载前由 `/api/video-url` 解析出最终 CDN 地址；该地址允许跨域且不校验 Referer。
+- 小红书、微博、西瓜 / 头条、皮皮搞笑、皮皮虾、最右、即梦 AI、豆包 AI、网易云音乐：CDN 跨域策略或 Referer 校验不允许网页直接 `fetch`，预览与下载统一走 `/api/media/proxy` 流式中转（只透传字节与 Range，不转码；ZIP 打包仍在浏览器内完成）。
 - 直播 HLS 的 m3u8 与 TS 分片允许跨域，`hls.js` 直连抖音 CDN 播放。
-- Worker 不代理、不转码、不打包 ZIP；带宽和 CPU 压力在抖音 CDN 与用户浏览器侧。
 
 跨域 `<a download>` 的 `download` 属性通常会被忽略，所以下载按钮先在浏览器内 `fetch` CDN 文件，转成同源 Blob URL 再触发下载。超大视频会占用设备内存；失败时保留解析结果并提示。
 

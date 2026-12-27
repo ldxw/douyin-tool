@@ -61,5 +61,5 @@ export default function onRequest(context) {
   const pathname = new URL(request.url).pathname;
   const waitUntil = (p) => context.waitUntil(p);
   const config = runtimeSiteConfig(context.env, context);
-  return api.handleApi(request, waitUntil, config).catch((err) => api.handleError(err, pathname));
+  return api.handleApi(request, waitUntil, config, context.env).catch((err) => api.handleError(err, pathname));
 }

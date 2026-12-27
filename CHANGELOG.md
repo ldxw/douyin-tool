@@ -1,5 +1,37 @@
 # 更新日志
 
+## 1.16.0 — 2026-12-27
+
+**新增即梦 AI、豆包 AI、网易云音乐三个平台的免登录解析下载**
+
+- 新增数据层模块 `src/lib/jimeng.js`（`jimeng.jianying.com` / `v.jimeng.aiseet.atry.com` 链接、作品 ID，调 `mweb/v1/get_item_info` 免登录接口取无水印视频流与 AI 生图原图，接口要求会话时自动获取游客 Cookie 重试）、`src/lib/doubao.js`（`doubao.com/thread/{id}`、`?share_id=` 链接与纯 `share_id`，自动获取并缓存 10 分钟游客 `ttwid`，按首字母路由 `alice` / `collection` / `bookmark` / `im` / `snapshot` 分享接口并以分享页 SSR 数据兜底，AI 生图经 `get_file_url` 签名原图链接，AI 视频解码 `qAAB` `main_url` 并剔除水印地址、优先原画）与 `src/lib/netease.js`（`music.163.com/song?id=` / `/song/{id}` / `163cn.tv` 短链与纯歌曲 ID，拒绝歌单/电台链接，经典免登录 `player/url` 接口取 320k（备选 128k）MP3 直链、歌词与封面）。
+- 新增只读接口 `/api/jimeng/item`、`/api/doubao/post`、`/api/netease/song`；`/api/parse`（含 `full=1`）自动识别三平台链接与分享口令；`handleApi` 新增 `env` 参数由三个部署入口透传。
+- `/api/media/proxy` 白名单新增 `vlabvod.com`（即梦视频）、`music.126.net` / `music.163.com`（网易云音频与封面）、`doubaocdn.com` / `doubao.com`（豆包视频与图片），对应配置 Referer；网易云 MP3 直链带约 20 分钟时效签名，缓存 TTL 设为 600 秒。
+- 前端新增 `type: 'music'` 音乐卡片（封面 + 内嵌播放器 + 下载音频 / 复制音频直链，文件名带真实扩展名），三平台标签配色，并修复 `doParse` 仅放行 `video` 导致 `images` 类型报错的问题；非抖音平台的默认直链复制与封面/音频下载统一走媒体代理。
+- 豆包少数纯生成视频分享未附带公开 `fallback_api` 播放地址时，可选配置服务端环境变量 `DOUBAO_COOKIE`（完整登录 Cookie）换取无水印原画地址；不配置时其余免登录能力不受影响，用户侧无需配置任何游客 Cookie。
+- 补充三平台链接解析、域名白名单、`qAAB` AES-CBC 解密向量、水印 URL 过滤单测与 API 端到端 / 代理拉流用例；资源版本号统一升到 `1.16.0`。
+
+## 1.15.0 — 2026-12-27
+
+**新增皮皮搞笑、皮皮虾、最右三个平台的「作品 + 图文」免登录解析下载**
+
+- 新增数据层模块 `src/lib/pipigx.js`（`h5.pipigx.com` / `ippzone.com` 帖子链接、带 `pid` / `mid` 链接、纯 `pid`，调免登录 `fetch_content` 接口取无水印视频流与多档画质、原图档位，自动补取作者信息）、`src/lib/pipixia.js`（`/item/`、`/ppx/item/`、`cell_id` 链接与短链、纯作品 ID，H5 `RENDER_DATA` 与 `api.pipix.com` 评论页作品节点双源互补，优先 `video_high` 无水印流与 `item_id_str` 防大整数精度丢失）与 `src/lib/zuiyou.js`（`izuiyou.com` / `xiaochuankeji.cn` 带 `pid` 链接与短链，调 `detail_h5` 免登录接口取无水印视频与 `origin` 原图）。
+- 新增只读接口 `/api/pipigx/post`、`/api/pipixia/item`、`/api/zuiyou/post`；`/api/parse`（含 `full=1`）自动识别三平台链接与分享口令。
+- `/api/media/proxy` 白名单新增 `szsttkj.com`、`ippzone.com`、`pipigx.com`、`izuiyou.com`、`xiaochuankeji.cn`、`ppxvod.com`、`zjcdn.com`，三平台的视频、封面与图文预览 / 下载统一经媒体代理绕过跨域限制；作者头像所在 `byteimg.com` 已在白名单内。
+- 前端结果卡新增「皮皮搞笑」「皮皮虾」「最右」标签与浅 / 深色配色，复用画质菜单、封面 / 原图下载与打包 ZIP，不显示评论卡片；三平台均只做作品与图文解析，不含账号主页、评论与直播。最右媒体直链带时效 `auth_key`，缓存 TTL 设为 300 秒。
+- 补充三平台域名白名单、链接解析与参数守卫单测及 API 端到端用例（含媒体代理拉流验证）；资源版本号统一升到 `1.15.0`。
+
+## 1.14.0 — 2026-12-27
+
+**新增 B站、小红书、微博、西瓜视频 / 今日头条四个平台的「作品 + 图文」解析下载**
+
+- 新增数据层模块 `src/lib/bilibili.js`（BV / av / 分 P、`b23.tv` 短链、`view` + `playurl` 接口）、`src/lib/xiaohongshu.js`（笔记链接与 `xhslink.com` 短链、`__INITIAL_STATE__` 图文 / 视频流提取，兼容 `new Set(...)` 序列化格式）、`src/lib/weibo.js`（正文 bid / mid、`tv/show` fid、`t.cn` 短链，自动访客通行证 `genvisitor` / `incarnate` 换取 `SUB`/`SUBP`）与 `src/lib/toutiao.js`（西瓜 / 头条作品链接与短链，优先走免登录 `m.toutiao.com/i{id}/info/` 的 `play_auth_token_v2` 换取火山 VOD 无水印 MP4，页面 `RENDER_DATA` 兜底），公共解析工具收敛在 `src/lib/parse-utils.js`。
+- 新增只读接口 `/api/bili/video`、`/api/xhs/note`、`/api/weibo/status`、`/api/xigua/video`；`/api/parse`（含 `full=1`）自动识别四平台链接与分享口令。
+- 新增 `/api/media/proxy` 媒体流式中转：严格校验域名白名单与协议、最多 8 跳手动跟随重定向、透传 `Range`、返回 CORS `*`。小红书 / 微博 / 西瓜的预览与下载走该接口避免跨域和 Referer 限制；B站媒体保持浏览器直连 CDN。
+- 前端结果卡支持六个平台标签与主题配色，统一非抖音平台的画质菜单、封面 / 原图下载与打包 ZIP（文件名按原始图片 URL 推断）；新平台不加载评论卡片。抖音与快手的评论、主页、直播能力保持不变。
+- 平台边界：B站、微博、西瓜均支持纯游客免登录解析（B站最高 720P）；小红书国内网页 SSR 本身免登录，但强制要求分享链接带 `xsec_token`，且境外 IP 会被分流到国际版 `rednote.com` 要求登录，建议使用带 `xsec_token` 的完整分享链接并在国内节点访问。
+- 补充四平台链接解析与域名白名单纯函数单测、API 端到端用例（含媒体代理白名单拦截与 B站图片代理验证）；资源版本号统一升到 `1.14.0`。
+
 ## 1.13.0 — 2026-12-27
 
 **移除实况「转 GIF」与「转动态 GIF 打包 ZIP」功能，保留实况视频 MP4 能力**

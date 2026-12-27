@@ -36,7 +36,7 @@ export default {
     const config = runtimeSiteConfig(env);
     if (url.pathname.startsWith('/api/')) {
       try {
-        return await api.handleApi(request, ctx.waitUntil.bind(ctx), config);
+        return await api.handleApi(request, ctx.waitUntil.bind(ctx), config, env);
       } catch (err) {
         return api.handleError(err, url.pathname);
       }

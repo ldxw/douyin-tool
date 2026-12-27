@@ -16,6 +16,126 @@ import {
 } from '../public/site-config-client.js';
 import { normalizeHotList } from '../src/lib/hot.js';
 import { pickTopicVideoId, HOT_PAGE_SHELL_BYTES, normalizeAweme } from '../src/lib/douyin.js';
+import { isBilibiliHost, extractBilibiliUrl, parseBilibiliUrl } from '../src/lib/bilibili.js';
+import { isXiaohongshuHost, extractXiaohongshuUrl, parseXiaohongshuUrl } from '../src/lib/xiaohongshu.js';
+import { isWeiboHost, extractWeiboUrl, parseWeiboUrl } from '../src/lib/weibo.js';
+import { isXiguaHost, extractXiguaUrl, parseXiguaUrl, extractXiguaId } from '../src/lib/toutiao.js';
+import { isPipigxHost, extractPipigxUrl, parsePipigxUrl } from '../src/lib/pipigx.js';
+import { isPipixiaHost, extractPipixiaUrl, parsePipixiaUrl } from '../src/lib/pipixia.js';
+import { isZuiyouHost, extractZuiyouUrl, parseZuiyouUrl } from '../src/lib/zuiyou.js';
+import { isJimengHost, extractJimengUrl, parseJimengUrl } from '../src/lib/jimeng.js';
+import {
+  isDoubaoHost, extractDoubaoUrl, parseDoubaoUrl, decodeDoubaoMainUrl, isDoubaoWatermarkUrl,
+} from '../src/lib/doubao.js';
+import { isNeteaseHost, extractNeteaseUrl, parseNeteaseUrl } from '../src/lib/netease.js';
+
+test('new platform host whitelists reject lookalike domains', () => {
+  for (const host of ['www.bilibili.com', 'b23.tv', 'api.bilibili.com']) assert.equal(isBilibiliHost(host), true, host);
+  for (const host of ['evil-bilibili.com', 'bilibili.com.evil.dev', 'b23.tv.evil.com', '']) assert.equal(isBilibiliHost(host), false, host);
+
+  for (const host of ['www.xiaohongshu.com', 'xhslink.com', 'www.xhslink.com']) assert.equal(isXiaohongshuHost(host), true, host);
+  for (const host of ['evil-xiaohongshu.com', 'xiaohongshu.com.evil.dev', 'xhscdn.com']) assert.equal(isXiaohongshuHost(host), false, host);
+
+  for (const host of ['weibo.com', 'm.weibo.cn', 't.cn', 'video.weibo.com']) assert.equal(isWeiboHost(host), true, host);
+  for (const host of ['evil-weibo.com', 'weibo.com.evil.dev', 'sinaimg.cn']) assert.equal(isWeiboHost(host), false, host);
+
+  for (const host of ['www.ixigua.com', 'ixigua.com', 'www.toutiao.com', 'm.toutiao.com']) assert.equal(isXiguaHost(host), true, host);
+  for (const host of ['evil-ixigua.com', 'toutiao.com.evil.dev', 'pstatp.com']) assert.equal(isXiguaHost(host), false, host);
+
+  for (const host of ['h5.pipigx.com', 'pipigx.com', 'h5.ippzone.com', 'ippzone.com']) assert.equal(isPipigxHost(host), true, host);
+  for (const host of ['evil-pipigx.com', 'pipigx.com.evil.dev', 'szsttkj.com', '']) assert.equal(isPipigxHost(host), false, host);
+
+  for (const host of ['h5.pipix.com', 'pipix.com', 'api.pipix.com', 'www.pipix.com']) assert.equal(isPipixiaHost(host), true, host);
+  for (const host of ['evil-pipix.com', 'pipix.com.evil.dev', 'ppxvod.com']) assert.equal(isPipixiaHost(host), false, host);
+
+  for (const host of ['izuiyou.com', 'www.izuiyou.com', 'share.xiaochuankeji.cn', 'xiaochuankeji.cn']) assert.equal(isZuiyouHost(host), true, host);
+  for (const host of ['evil-izuiyou.com', 'izuiyou.com.evil.dev', 'evil-xiaochuankeji.cn']) assert.equal(isZuiyouHost(host), false, host);
+});
+
+test('new platform extractors strip surrounding share text and punctuation', () => {
+  assert.equal(extractBilibiliUrl('【视频】 https://www.bilibili.com/video/BV1xx411c7mD?p=1。快来三连'), 'https://www.bilibili.com/video/BV1xx411c7mD?p=1');
+  assert.equal(extractBilibiliUrl('复制到浏览器 https://b23.tv/AbCdEf！'), 'https://b23.tv/AbCdEf');
+  assert.equal(extractBilibiliUrl('https://www.douyin.com/video/123'), '');
+
+  assert.equal(extractXiaohongshuUrl('看看这篇 https://xhslink.com/a/AbCdEf。'), 'https://xhslink.com/a/AbCdEf');
+  assert.equal(extractXiaohongshuUrl('https://evil-xiaohongshu.com/explore/65a1b2c3d4e5f60718293a4b'), '');
+
+  assert.equal(extractWeiboUrl('分享微博 https://weibo.com/1234567890/AbcdEf123 ），快看'), 'https://weibo.com/1234567890/AbcdEf123');
+  assert.equal(extractWeiboUrl('https://t.cn/A6abcdEF。'), 'https://t.cn/A6abcdEF');
+
+  assert.equal(extractXiguaUrl('【西瓜视频】 https://v.ixigua.com/abc123/ 复制打开'), 'https://v.ixigua.com/abc123/');
+  assert.equal(extractXiguaUrl('https://www.toutiao.com/video/7351234567890123456/，'), 'https://www.toutiao.com/video/7351234567890123456/');
+});
+
+test('parseBilibiliUrl handles BV, av, page and rejects non-video hosts', () => {
+  const bv = parseBilibiliUrl('https://www.bilibili.com/video/BV1xx411c7mD?p=3');
+  assert.equal(bv?.platform, 'bilibili');
+  assert.equal(bv?.id, 'BV1xx411c7mD');
+  assert.equal(bv?.page, 3);
+  const av = parseBilibiliUrl('https://www.bilibili.com/video/av170001');
+  assert.equal(av?.id, 'av170001');
+  assert.equal(parseBilibiliUrl('https://www.bilibili.com/video/av170001?aid=99')?.id, 'av170001');
+  assert.equal(parseBilibiliUrl('https://space.bilibili.com/123456')?.id, undefined);
+  assert.equal(parseBilibiliUrl('https://evil-bilibili.com/video/BV1xx411c7mD'), null);
+});
+
+test('parseXiaohongshuUrl handles explore and discovery paths', () => {
+  const id = '65a1b2c3d4e5f60718293a4b';
+  for (const prefix of ['https://www.xiaohongshu.com/explore/', 'https://www.xiaohongshu.com/discovery/item/', 'https://www.xiaohongshu.com/item/']) {
+    const p = parseXiaohongshuUrl(`${prefix}${id}?xsec_token=abc`);
+    assert.equal(p?.platform, 'xiaohongshu');
+    assert.equal(p?.id, id);
+    assert.ok(p.url.includes('xsec_token=abc'));
+  }
+  assert.equal(parseXiaohongshuUrl('https://www.xiaohongshu.com/user/profile/abc123'), null);
+  assert.equal(parseXiaohongshuUrl('https://xhslink.com/a/AbCdEf'), null);
+});
+
+test('parseWeiboUrl handles fid, mid and bid forms', () => {
+  assert.equal(parseWeiboUrl('https://weibo.com/tv/show/1034:5101234567890123')?.id, 'fid:1034:5101234567890123');
+  assert.equal(parseWeiboUrl('https://weibo.com/status/5101234567890123')?.id, 'mid:5101234567890123');
+  assert.equal(parseWeiboUrl('https://m.weibo.cn/status/5101234567890123')?.id, 'mid:5101234567890123');
+  assert.equal(parseWeiboUrl('https://weibo.com/1234567890/AbcdEf123')?.id, 'AbcdEf123');
+  assert.equal(parseWeiboUrl('https://weibo.com/login.php')?.id, undefined);
+  assert.equal(parseWeiboUrl('https://evil-weibo.com/1234567890/AbcdEf123'), null);
+});
+
+test('parseXiguaUrl and extractXiguaId handle xigua and toutiao URLs', () => {
+  const id = '7351234567890123456';
+  for (const u of [`https://www.ixigua.com/${id}`, `https://www.toutiao.com/video/${id}/`, `https://www.toutiao.com/article/${id}/`]) {
+    const p = parseXiguaUrl(u);
+    assert.equal(p?.platform, 'xigua');
+    assert.equal(p?.id, id);
+  }
+  assert.equal(extractXiguaId(`https://www.toutiao.com/group/${id}/?group_id=${id}`), id);
+  assert.equal(parseXiguaUrl('https://www.ixigua.com/123'), null);
+  assert.equal(parseXiguaUrl('https://evil-ixigua.com/7351234567890123456'), null);
+});
+
+test('pipigx / pipixia / zuiyou extractors and URL parsers', () => {
+  assert.equal(extractPipigxUrl('皮皮搞笑 https://h5.pipigx.com/pp/post/905853439414?pid=905853439414&mid=83774292 复制打开'), 'https://h5.pipigx.com/pp/post/905853439414?pid=905853439414&mid=83774292');
+  assert.equal(extractPipigxUrl('https://evil-pipigx.com/pp/post/905853439414'), '');
+  const ppgx = parsePipigxUrl('https://h5.pipigx.com/pp/post/905853439414?pid=905853439414&mid=83774292');
+  assert.equal(ppgx?.platform, 'pipigx');
+  assert.equal(ppgx?.id, '905853439414');
+  assert.equal(ppgx?.mid, '83774292');
+  assert.equal(parsePipigxUrl('https://h5.ippzone.com/pp/post/710734416345')?.id, '710734416345');
+  assert.equal(parsePipigxUrl('https://h5.pipigx.com/pp/user/123456'), null);
+  assert.equal(parsePipigxUrl('https://pipigx.com.evil.dev/pp/post/905853439414'), null);
+
+  assert.equal(extractPipixiaUrl('【皮皮虾】https://h5.pipix.com/ppx/item/6863294377570081027。快看'), 'https://h5.pipix.com/ppx/item/6863294377570081027');
+  assert.equal(parsePipixiaUrl('https://h5.pipix.com/item/6863294377570081027?app_id=1319')?.id, '6863294377570081027');
+  assert.equal(parsePipixiaUrl('https://www.pipix.com/item/6863294377570081027?cell_id=6863294377570081027')?.id, '6863294377570081027');
+  assert.equal(parsePipixiaUrl('https://h5.pipix.com/feed/?cell_id=7135817857069226240')?.id, '7135817857069226240');
+  assert.equal(parsePipixiaUrl('https://h5.pipix.com/s/BfLeC6Y/'), null);
+  assert.equal(parsePipixiaUrl('https://evil-pipix.com/ppx/item/6863294377570081027'), null);
+
+  assert.equal(extractZuiyouUrl('最右 https://www.izuiyou.com/redirect?pid=429416804，'), 'https://www.izuiyou.com/redirect?pid=429416804');
+  assert.equal(parseZuiyouUrl('https://izuiyou.com/?pid=429416804')?.id, '429416804');
+  assert.equal(parseZuiyouUrl('https://www.izuiyou.com/redirect?pid=429361045')?.platform, 'zuiyou');
+  assert.equal(parseZuiyouUrl('https://izuiyou.com/?pid=abc'), null);
+  assert.equal(parseZuiyouUrl('https://evil-izuiyou.com/?pid=429416804'), null);
+});
 
 test('host whitelist accepts only kuaishou properties', () => {
   for (const host of ['v.kuaishou.com', 'c.kuaishou.com', 'www.kuaishou.com', 'v.m.chenzhongtech.com', 'm.gifshow.com']) {
@@ -452,6 +572,71 @@ test('zip.js builds a store-only archive with valid headers and CRC', async () =
   assert.ok(buf.includes(Buffer.from('标题-1.jpg')));
   assert.ok(buf.includes(Buffer.from('第二张图片')));
   assert.throws(() => buildZipBlob([]), /没有内容/);
+});
+
+
+test('1.16 platforms host whitelists and URL parsers', async () => {
+  for (const host of ['jimeng.jianying.com', 'www.jimeng.jianying.com', 'v.jimeng.aiseet.atry.com']) assert.equal(isJimengHost(host), true, host);
+  for (const host of ['evil-jimeng.jianying.com', 'jianying.com', 'jimeng.jianying.com.evil.com', '']) assert.equal(isJimengHost(host), false, host);
+
+  assert.equal(extractJimengUrl('快来看看 https://jimeng.jianying.com/ai-tool/detail/7718786282658221336?from=share。'), 'https://jimeng.jianying.com/ai-tool/detail/7718786282658221336?from=share');
+  assert.deepEqual(parseJimengUrl('https://jimeng.jianying.com/ai-tool/detail/7718786282658221336').id, '7718786282658221336');
+  assert.equal(parseJimengUrl('https://jimeng.jianying.com/ai-tool/detail/123'), null);
+  assert.equal(parseJimengUrl('https://evil.jimeng.jianying.com.evil.dev/detail/7718786282658221336'), null);
+
+  for (const host of ['www.doubao.com', 'doubao.com', 'api.doubao.com']) assert.equal(isDoubaoHost(host), true, host);
+  for (const host of ['doubao.com.evil.dev', 'evil-doubao.com', 'doubaocdn.com', '']) assert.equal(isDoubaoHost(host), false, host);
+  assert.equal(extractDoubaoUrl('豆包分享 https://www.doubao.com/thread/w123456789abc 复制打开'), 'https://www.doubao.com/thread/w123456789abc');
+  assert.equal(parseDoubaoUrl('https://www.doubao.com/thread/abcdef123456').id, 'abcdef123456');
+  assert.equal(parseDoubaoUrl('https://www.doubao.com/thread/share?share_id=xyz987654321').id, 'xyz987654321');
+  assert.equal(parseDoubaoUrl('https://www.doubao.com/chat/'), null);
+
+  for (const host of ['music.163.com', '163cn.tv', 'www.163cn.tv']) assert.equal(isNeteaseHost(host), true, host);
+  for (const host of ['163.com', 'music.163.com.evil.com', 'evil-163cn.tv', '']) assert.equal(isNeteaseHost(host), false, host);
+  assert.equal(extractNeteaseUrl('分享单曲 https://music.163.com/song?id=3472139655&userid=1 来听'), 'https://music.163.com/song?id=3472139655&userid=1');
+  assert.equal(parseNeteaseUrl('https://music.163.com/song?id=3472139655')?.type, 'music');
+  assert.equal(parseNeteaseUrl('https://music.163.com/#/song?id=3472139655')?.id, '3472139655');
+  assert.equal(parseNeteaseUrl('https://music.163.com/playlist?id=3778678'), null);
+  assert.equal(parseNeteaseUrl('https://music.163.com/mv?id=10942123'), null);
+});
+
+test('doubao main_url decoding and watermark filtering', async () => {
+  const { createHash, createCipheriv } = await import('node:crypto');
+  const target = 'https://doubaocdn.com/video/origin.mp4?logo_type=unwatermarked';
+
+  assert.equal(await decodeDoubaoMainUrl(target), target);
+  assert.equal(await decodeDoubaoMainUrl(Buffer.from(target).toString('base64')), target);
+  assert.equal(await decodeDoubaoMainUrl(Buffer.from(target).toString('base64url')), target);
+
+  const keySeed = Buffer.from('0123456789abcdef0123456789abcdef').toString('base64');
+  const salt = Buffer.from('4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58', 'hex');
+  const d1 = createHash('sha512').update(Buffer.from('0123456789abcdef0123456789abcdef')).digest();
+  const d2 = createHash('sha512').update(Buffer.concat([d1, salt])).digest();
+  const key = d2.subarray(0, 16);
+  const iv = d2.subarray(16, 32);
+
+  // 1) plain ciphertext without qAAB 4-byte header -> base64 of ciphertext
+  const c1 = createCipheriv('aes-128-cbc', key, iv);
+  const enc1 = Buffer.concat([c1.update(Buffer.from(target)), c1.final()]);
+  assert.equal(await decodeDoubaoMainUrl(enc1.toString('base64'), keySeed), target);
+
+  // 2) qAAB + header variant (payload starts with a8 00 01 00)
+  const c2 = createCipheriv('aes-128-cbc', key, iv);
+  const enc2 = Buffer.concat([c2.update(Buffer.from(target)), c2.final()]);
+  const wrapped = Buffer.concat([Buffer.from('qAAB'), Buffer.from([0xa8, 0x00, 0x01, 0x00]), enc2]);
+  assert.equal(await decodeDoubaoMainUrl(wrapped.toString('base64'), keySeed), target);
+
+  // 3) missing keySeed or wrong keySeed returns '' instead of throwing
+  assert.equal(await decodeDoubaoMainUrl(wrapped.toString('base64')), '');
+  assert.equal(await decodeDoubaoMainUrl(wrapped.toString('base64'), Buffer.from('short').toString('base64')), '');
+  assert.equal(await decodeDoubaoMainUrl('not-base64-!!!', keySeed), '');
+
+  assert.equal(isDoubaoWatermarkUrl('https://x.com/a.mp4?logo_type=watermark'), true);
+  assert.equal(isDoubaoWatermarkUrl('https://x.com/lr/video_gen_watermark_1.mp4'), true);
+  assert.equal(isDoubaoWatermarkUrl('https://x.com/a.mp4?lr=video_gen_watermark'), true);
+  assert.equal(isDoubaoWatermarkUrl('https://x.com/a.mp4?logo_type=unwatermarked'), false);
+  assert.equal(isDoubaoWatermarkUrl(target), false);
+  assert.equal(isDoubaoWatermarkUrl(''), true);
 });
 
 test('package-release extracts the matching CHANGELOG section and filters local artifacts', async () => {

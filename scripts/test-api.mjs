@@ -179,5 +179,159 @@ ok('read endpoint method guard', badMethod.res.status === 405, `HTTP ${badMethod
 const badLive = await get('/api/live/messages?rid=123456789&room_id=not-a-room');
 ok('live message param guard', badLive.res.status === 400, `HTTP ${badLive.res.status}`);
 
+// Four new platforms (Bilibili, Xiaohongshu, Weibo, Xigua/Toutiao).
+let biliBvid = '';
+let biliPic = '';
+try {
+  const rank = await fetch('https://api.bilibili.com/x/web-interface/ranking/v2?rid=0&type=all', {
+    headers: { 'user-agent': 'Mozilla/5.0', Referer: 'https://www.bilibili.com/' },
+    signal: AbortSignal.timeout(15000),
+  }).then((r) => r.json());
+  biliBvid = rank?.data?.list?.[0]?.bvid || '';
+  biliPic = rank?.data?.list?.[0]?.pic || '';
+} catch { /* fallback to parse failure check */ }
+if (biliBvid) {
+  const bili = await post('/api/parse?full=1', { text: `https://www.bilibili.com/video/${biliBvid}` });
+  const item = bili.data?.data;
+  ok('bilibili parse full=1', bili.res.ok && bili.data?.platform === 'bilibili' && item?.platform === 'bilibili' && item?.video?.qualities?.[0]?.url, `${biliBvid}, HTTP ${bili.res.status}`);
+  const biliDetail = await get(`/api/bili/video?id=${biliBvid}`);
+  ok('bilibili detail endpoint', biliDetail.res.ok && biliDetail.data?.platform === 'bilibili' && biliDetail.data?.video?.qualities?.length > 0, `HTTP ${biliDetail.res.status}`);
+} else ok('bilibili parse full=1', false, 'could not fetch bilibili ranking bvid');
+
+const upstreamExpectOrGuard = async (label, route, expectedPlatform) => {
+  const r = await get(route);
+  if (r.res.ok) {
+    const d = r.data;
+    ok(label, d?.platform === expectedPlatform && (d?.type === 'video' ? Boolean(d.video?.qualities?.length) : Boolean(d.images?.length)), `200 ${d?.type}`);
+  } else {
+    ok(label, r.res.status >= 400 && r.res.status < 600 && Boolean(r.data?.error) && r.data?.code !== 'INTERNAL', `HTTP ${r.res.status} code=${r.data?.code}`);
+  }
+};
+await upstreamExpectOrGuard('xiaohongshu guard / parse', '/api/xhs/note?q=65a1b2c3d4e5f60718293a4b', 'xiaohongshu');
+await upstreamExpectOrGuard('weibo guard / parse', '/api/weibo/status?q=RxoGZ2yy6', 'weibo');
+// Xigua guest path: m.toutiao.com/i{id}/info/ + pre-signed VOD GetPlayInfo, no login.
+const XG_VIDEO = '6996881461559165471';
+const xg = await get(`/api/xigua/video?q=${XG_VIDEO}`);
+ok('xigua guest video parse', xg.res.ok && xg.data?.platform === 'xigua' && xg.data?.type === 'video' && xg.data?.video?.qualities?.length > 0, `${xg.data?.desc?.slice(0, 18)} · ${xg.data?.video?.qualities?.length || 0} qualities · ${xg.ms}ms`);
+ok('xigua qualities have playable mp4 urls', (xg.data?.video?.qualities || []).every((q) => q.url.startsWith('https://') && q.watermark === false));
+if (xg.data?.video?.qualities?.[0]?.url) {
+  const p = await fetch(`${BASE}/api/media/proxy?url=${encodeURIComponent(xg.data.video.qualities[0].url)}`, { headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20000) });
+  await p.body?.cancel();
+  ok('xigua vod stream via media proxy', [200, 206].includes(p.status), `HTTP ${p.status}, acao=${p.headers.get('access-control-allow-origin')}`);
+} else ok('xigua vod stream via media proxy', false, 'no quality url');
+
+const proxyBadHost = await get(`/api/media/proxy?url=${encodeURIComponent('https://evil-example.com/a.jpg')}`);
+ok('media proxy rejects non-allowlisted host', proxyBadHost.res.status === 400, `HTTP ${proxyBadHost.res.status}`);
+const proxySpoofHost = await get(`/api/media/proxy?url=${encodeURIComponent('https://hdslb.com.evil.dev/a.jpg')}`);
+ok('media proxy rejects suffix spoof', proxySpoofHost.res.status === 400, `HTTP ${proxySpoofHost.res.status}`);
+if (biliPic) {
+  const proxyImg = await fetch(`${BASE}/api/media/proxy?url=${encodeURIComponent(biliPic)}`, { headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20000) });
+  await proxyImg.body?.cancel();
+  ok('media proxy streams allowlisted hdslb image', [200, 206].includes(proxyImg.status) && proxyImg.headers.get('access-control-allow-origin') === '*', `HTTP ${proxyImg.status}, acao=${proxyImg.headers.get('access-control-allow-origin')}`);
+}
+
+// Three guest-friendly platforms added in 1.15.0: Pipigx, Pipixia, Zuiyou.
+const ppgx = await post('/api/parse?full=1', { text: 'https://h5.pipigx.com/pp/post/905853439414' });
+ok('pipigx parse full=1', ppgx.res.ok && ppgx.data?.platform === 'pipigx' && ppgx.data?.data?.type === 'video' && ppgx.data.data.video.qualities.length > 0, `${ppgx.data?.data?.id} · HTTP ${ppgx.res.status}`);
+const ppgxDetail = await get('/api/pipigx/post?q=905853439414');
+ok('pipigx detail endpoint', ppgxDetail.res.ok && ppgxDetail.data?.platform === 'pipigx' && (ppgxDetail.data?.video?.qualities?.length || 0) > 0, `${ppgxDetail.data?.video?.qualities?.length || 0} qualities`);
+const ppgxGuard = await get('/api/pipigx/post?q=%20');
+ok('pipigx param guard', ppgxGuard.res.status === 400, `HTTP ${ppgxGuard.res.status}`);
+const ppgxStreamUrl = ppgx.data?.data?.video?.qualities?.[0]?.url || ppgxDetail.data?.video?.qualities?.[0]?.url || '';
+if (ppgxStreamUrl) {
+  const p = await fetch(`${BASE}/api/media/proxy?url=${encodeURIComponent(ppgxStreamUrl)}`, { headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20000) });
+  await p.body?.cancel();
+  ok('pipigx video stream via media proxy', [200, 206].includes(p.status) && p.headers.get('access-control-allow-origin') === '*', `HTTP ${p.status}`);
+} else ok('pipigx video stream via media proxy', false, 'no quality url');
+
+const ppxia = await post('/api/parse?full=1', { text: 'https://h5.pipix.com/ppx/item/6863294377570081027' });
+ok('pipixia parse full=1 keeps precise id', ppxia.res.ok && ppxia.data?.platform === 'pipixia' && ppxia.data?.data?.id === '6863294377570081027' && ppxia.data?.data?.video?.qualities?.length > 0, `${ppxia.data?.data?.id} · HTTP ${ppxia.res.status}`);
+const ppxiaDetail = await get('/api/pipixia/item?q=7135817857069226240');
+ok('pipixia detail endpoint', ppxiaDetail.res.ok && ppxiaDetail.data?.platform === 'pipixia' && (ppxiaDetail.data?.video?.qualities?.length || 0) > 0, `${ppxiaDetail.data?.type} · ${ppxiaDetail.data?.video?.qualities?.length || 0} qualities`);
+const ppxiaGuard = await get('/api/pipixia/item?q=');
+ok('pipixia param guard', ppxiaGuard.res.status === 400, `HTTP ${ppxiaGuard.res.status}`);
+const ppxStreamUrl = ppxia.data?.data?.video?.qualities?.[0]?.url || ppxiaDetail.data?.video?.qualities?.[0]?.url || '';
+if (ppxStreamUrl) {
+  const p = await fetch(`${BASE}/api/media/proxy?url=${encodeURIComponent(ppxStreamUrl)}`, { headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20000) });
+  await p.body?.cancel();
+  ok('pipixia video stream via media proxy', [200, 206].includes(p.status) && p.headers.get('access-control-allow-origin') === '*', `HTTP ${p.status}`);
+} else ok('pipixia video stream via media proxy', false, 'no quality url');
+
+const zy = await get('/api/zuiyou/post?q=429416804');
+ok('zuiyou video detail', zy.res.ok && zy.data?.platform === 'zuiyou' && zy.data?.type === 'video' && zy.data?.video?.qualities?.length > 0, `${zy.data?.desc?.slice(0, 16)} · HTTP ${zy.res.status}`);
+const zyImg = await get('/api/zuiyou/post?q=429361045');
+ok('zuiyou image album detail', zyImg.res.ok && zyImg.data?.type === 'images' && (zyImg.data?.images?.length || 0) >= 5, `${zyImg.data?.images?.length || 0} images`);
+if (zyImg.data?.images?.[0]?.url) {
+  const p = await fetch(`${BASE}/api/media/proxy?url=${encodeURIComponent(zyImg.data.images[0].url)}`, { headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(30000) });
+  await p.body?.cancel();
+  ok('zuiyou image via media proxy', [200, 206].includes(p.status) && (p.headers.get('content-type') || '').startsWith('image/'), `HTTP ${p.status} ${p.headers.get('content-type')}`);
+} else ok('zuiyou image via media proxy', false, 'no image url');
+const zyParse = await post('/api/parse?full=1', { text: '【最右】https://izuiyou.com/?pid=429416804 复制打开' });
+ok('zuiyou parse full=1 from share text', zyParse.res.ok && zyParse.data?.platform === 'zuiyou' && zyParse.data?.data?.type === 'video', `HTTP ${zyParse.res.status}`);
+const zyGuard = await get('/api/zuiyou/post?q=%20');
+ok('zuiyou param guard', zyGuard.res.status === 400, `HTTP ${zyGuard.res.status}`);
+if (zy.data?.video?.qualities?.[0]?.url) {
+  const p = await fetch(`${BASE}/api/media/proxy?url=${encodeURIComponent(zy.data.video.qualities[0].url)}`, { headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20000) });
+  await p.body?.cancel();
+  ok('zuiyou video stream via media proxy', [200, 206].includes(p.status) && p.headers.get('access-control-allow-origin') === '*', `HTTP ${p.status}`);
+} else ok('zuiyou video stream via media proxy', false, 'no quality url');
+
+// 1.16.0: Jimeng, Doubao, NetEase Cloud Music.
+const jmVideo = await get('/api/jimeng/item?q=7718786282658221336');
+ok('jimeng video parse', jmVideo.res.ok && jmVideo.data?.platform === 'jimeng' && jmVideo.data?.type === 'video' && (jmVideo.data?.video?.qualities?.length || 0) > 0, `${jmVideo.data?.desc?.slice(0, 16)} · HTTP ${jmVideo.res.status} · ${jmVideo.data?.video?.qualities?.length || 0} q`);
+const jmImg = await get('/api/jimeng/item?q=7679494784482053401');
+ok('jimeng image album parse', jmImg.res.ok && jmImg.data?.type === 'images' && (jmImg.data?.images?.length || 0) >= 1, `${jmImg.data?.images?.length || 0} images · HTTP ${jmImg.res.status}`);
+const jmParse = await post('/api/parse?full=1', { text: '【即梦】https://jimeng.jianying.com/ai-tool/detail/7718786282658221336 复制打开' });
+ok('jimeng parse full=1 from share text', jmParse.res.ok && jmParse.data?.platform === 'jimeng' && jmParse.data?.data?.type === 'video', `HTTP ${jmParse.res.status}`);
+const jmGuard = await get('/api/jimeng/item?q=');
+ok('jimeng param guard', jmGuard.res.status === 400, `HTTP ${jmGuard.res.status}`);
+if (jmVideo.data?.video?.qualities?.[0]?.url) {
+  const p = await fetch(`${BASE}/api/media/proxy?url=${encodeURIComponent(jmVideo.data.video.qualities[0].url)}`, { headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(30000) });
+  await p.body?.cancel();
+  ok('jimeng video stream via media proxy', [200, 206].includes(p.status) && p.headers.get('access-control-allow-origin') === '*', `HTTP ${p.status}`);
+} else ok('jimeng video stream via media proxy', false, 'no quality url');
+
+const wy = await get('/api/netease/song?q=2163210456');
+ok('netease song detail (with lyrics)', wy.res.ok && wy.data?.platform === 'netease' && wy.data?.type === 'music' && /^https:\/\//.test(wy.data?.music?.url || '') && Boolean(wy.data?.music?.lyric), `${wy.data?.music?.title} · ${wy.data?.music?.bitrate || 0}bps · lyric ${(wy.data?.music?.lyric || '').length} chars · HTTP ${wy.res.status}`);
+const wyPure = await get('/api/netease/song?q=3472139655');
+ok('netease pure-music detail (lyric optional)', wyPure.res.ok && wyPure.data?.type === 'music' && /^https:\/\//.test(wyPure.data?.music?.url || ''), `${wyPure.data?.music?.title} · HTTP ${wyPure.res.status}`);
+const wyParse = await post('/api/parse?full=1', { text: '分享单曲 https://music.163.com/song?id=3472139655 快来听' });
+ok('netease parse full=1 music type', wyParse.res.ok && wyParse.data?.platform === 'netease' && wyParse.data?.type === 'music' && wyParse.data?.data?.type === 'music', `HTTP ${wyParse.res.status} type=${wyParse.data?.type}`);
+const wyPlaylist = await get(`/api/netease/song?q=${encodeURIComponent('https://music.163.com/playlist?id=3778678')}`);
+ok('netease rejects playlist url', [400, 404, 502].includes(wyPlaylist.res.status) && wyPlaylist.data?.code !== 'INTERNAL', `HTTP ${wyPlaylist.res.status} code=${wyPlaylist.data?.code}`);
+const wyGuard = await get('/api/netease/song?q=%20');
+ok('netease param guard', wyGuard.res.status === 400, `HTTP ${wyGuard.res.status}`);
+if (wy.data?.music?.url) {
+  const p = await fetch(`${BASE}/api/media/proxy?url=${encodeURIComponent(wy.data.music.url)}`, { headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20000) });
+  await p.body?.cancel();
+  ok('netease audio stream via media proxy', [200, 206].includes(p.status) && (p.headers.get('content-type') || '').includes('audio'), `HTTP ${p.status} ${p.headers.get('content-type')}`);
+} else ok('netease audio stream via media proxy', false, 'no audio url');
+
+const dbGuard = await get('/api/doubao/post?q=');
+ok('doubao param guard', dbGuard.res.status === 400, `HTTP ${dbGuard.res.status}`);
+const dbInvalid = await get(`/api/doubao/post?q=${encodeURIComponent('invalid_share_id_000000')}`);
+ok('doubao invalid share returns structured error (not 500 INTERNAL)', !dbInvalid.res.ok && dbInvalid.res.status < 600 && Boolean(dbInvalid.data?.error) && dbInvalid.data?.code !== 'INTERNAL', `HTTP ${dbInvalid.res.status} code=${dbInvalid.data?.code}`);
+const dbShareUrl = 'https://www.doubao.com/thread/xKF1PktymeXXDbWpX';
+const dbImg = await get(`/api/doubao/post?q=${encodeURIComponent(dbShareUrl)}`);
+ok('doubao real thread image album parse (cookieless)', dbImg.res.ok && dbImg.data?.platform === 'doubao' && dbImg.data?.type === 'images' && (dbImg.data?.images?.length || 0) >= 2, `${dbImg.data?.images?.length || 0} images · HTTP ${dbImg.res.status}`);
+if (dbImg.data?.images?.[0]?.url) {
+  const p = await fetch(`${BASE}/api/media/proxy?url=${encodeURIComponent(dbImg.data.images[0].url)}`, { headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(30000) });
+  await p.body?.cancel();
+  ok('doubao image via media proxy', [200, 206].includes(p.status) && (p.headers.get('content-type') || '').startsWith('image/'), `HTTP ${p.status} ${p.headers.get('content-type')}`);
+} else ok('doubao image via media proxy', false, 'no image url');
+const dbParse = await post('/api/parse?full=1', { text: `${dbShareUrl} 豆包的分享地址` });
+ok('doubao parse full=1 outer/inner type aligned', dbParse.res.ok && dbParse.data?.platform === 'doubao' && dbParse.data?.type === 'images' && dbParse.data?.data?.type === 'images', `HTTP ${dbParse.res.status} type=${dbParse.data?.type} inner=${dbParse.data?.data?.type}`);
+const dbVideoUrl = 'https://www.doubao.com/thread/xjmmyauVi5evxrhju';
+const dbVideo = await get(`/api/doubao/post?q=${encodeURIComponent(dbVideoUrl)}`);
+ok('doubao real thread video parse (cookieless, not cover image)', dbVideo.res.ok && dbVideo.data?.platform === 'doubao' && dbVideo.data?.type === 'video' && (dbVideo.data?.video?.qualities?.length || 0) >= 1 && (dbVideo.data?.images?.length || 0) === 0, `${dbVideo.data?.video?.qualities?.[0]?.label || ''} ${dbVideo.data?.video?.qualities?.[0]?.codec || ''} watermark=${dbVideo.data?.video?.qualities?.[0]?.watermark} · HTTP ${dbVideo.res.status}`);
+const dbVideoStreamUrl = dbVideo.data?.video?.default_url || dbVideo.data?.video?.qualities?.[0]?.url;
+if (dbVideoStreamUrl) {
+  const p = await fetch(`${BASE}/api/media/proxy?url=${encodeURIComponent(dbVideoStreamUrl)}`, { headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(30000) });
+  await p.body?.cancel();
+  ok('doubao video stream via media proxy', [200, 206].includes(p.status) && (p.headers.get('content-type') || '').startsWith('video/'), `HTTP ${p.status} ${p.headers.get('content-type')}`);
+} else ok('doubao video stream via media proxy', false, 'no video url');
+const dbVideoParse = await post('/api/parse?full=1', { text: `${dbVideoUrl} 视频的分享` });
+ok('doubao video parse full=1 outer/inner type aligned', dbVideoParse.res.ok && dbVideoParse.data?.type === 'video' && dbVideoParse.data?.data?.type === 'video', `HTTP ${dbVideoParse.res.status} type=${dbVideoParse.data?.type} inner=${dbVideoParse.data?.data?.type}`);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -56,7 +56,7 @@ addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) {
     const waitUntil = (p) => event.waitUntil(p);
     event.respondWith(
-      api.handleApi(request, waitUntil, config).catch((err) => api.handleError(err, url.pathname)),
+      api.handleApi(request, waitUntil, config, event.env).catch((err) => api.handleError(err, url.pathname)),
     );
     return;
   }

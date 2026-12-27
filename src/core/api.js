@@ -16,6 +16,17 @@ import {
   resolveKuaishou, parseKuaishouUrl, getKuaishouPhoto, getKuaishouUser, getKuaishouLive,
   getKuaishouComments, getKuaishouReplies,
 } from '../lib/kuaishou.js';
+import { resolveBilibili, getBilibiliVideo } from '../lib/bilibili.js';
+import { resolveXiaohongshu, getXiaohongshuNote } from '../lib/xiaohongshu.js';
+import { resolveWeibo, getWeiboStatus } from '../lib/weibo.js';
+import { resolveXigua, getXiguaVideo } from '../lib/toutiao.js';
+import { resolvePipigx, getPipigxPost } from '../lib/pipigx.js';
+import { resolvePipixia, getPipixiaItem } from '../lib/pipixia.js';
+import { resolveZuiyou, getZuiyouPost } from '../lib/zuiyou.js';
+import { resolveJimeng, getJimengItem } from '../lib/jimeng.js';
+import { resolveDoubao, getDoubaoPost } from '../lib/doubao.js';
+import { resolveNetease, getNeteaseSong } from '../lib/netease.js';
+import { BROWSER_UA, MOBILE_UA, hostMatches } from '../lib/parse-utils.js';
 import { SEEDS, HOT_AC } from '../seeds.js';
 import { publicSiteConfig } from '../site-config.js';
 
@@ -151,6 +162,10 @@ const READ_ROUTES = new Set([
   '/api/user', '/api/user/posts', '/api/live', '/api/live/messages', '/api/video-url',
   '/api/ks/photo', '/api/ks/user', '/api/ks/live', '/api/ks/comments', '/api/ks/replies',
   '/api/hot', '/api/hot/topic',
+  '/api/bili/video', '/api/xhs/note', '/api/weibo/status', '/api/xigua/video',
+  '/api/pipigx/post', '/api/pipixia/item', '/api/zuiyou/post',
+  '/api/jimeng/item', '/api/doubao/post', '/api/netease/song',
+  '/api/media/proxy',
 ]);
 
 /* 热榜：5 分钟边缘缓存 + 一天内的 LKG 快照，上游抖动时降级不报错 */
@@ -165,6 +180,93 @@ const HOT_FRESH_GAP = 60;
 const acCookie = (ac) => (ac?.nonce && ac?.signature ? `__ac_nonce=${ac.nonce}; __ac_signature=${ac.signature}` : '');
 
 const KUAISHOU_HINT = /kuaishou\.com|gifshow\.com|chenzhongtech\.com/i;
+const BILI_HINT = /bilibili\.com|b23\.tv|bili2233\.cn|bili\.im/i;
+const XHS_HINT = /xiaohongshu\.com|xhslink\.com|xhs\.com/i;
+const WEIBO_HINT = /weibo\.com|weibo\.cn|t\.cn\//i;
+const XIGUA_HINT = /ixigua\.com|toutiao\.com|ixiguavideo\.com/i;
+const PIPIGX_HINT = /pipigx\.com|ippzone\.com/i;
+const PPIXIA_HINT = /pipix\.com/i;
+const ZUIYOU_HINT = /izuiyou\.com|xiaochuankeji\.cn/i;
+const JIMENG_HINT = /jimeng\.jianying\.com|aiseet\.atry\.com/i;
+const DOUBAO_HINT = /doubao\.com/i;
+const NETEASE_HINT = /music\.163\.com|163cn\.tv/i;
+
+const MEDIA_PROXY_HOSTS = [
+  'hdslb.com', 'bilibili.com', 'bilivideo.com', 'bilivideo.cn', 'akamaized.net',
+  'weibocdn.com', 'weibo.com', 'sinaimg.cn',
+  'xhscdn.com', 'xiaohongshu.com',
+  'toutiao.com', 'ixigua.com', 'pstatp.com', 'toutiaoimg.com', 'toutiaocdn.com', 'toutiaocdn.net',
+  'toutiaovod.com', 'bytecdn.cn', 'byteimg.com', 'douyinvod.com',
+  'szsttkj.com', 'ippzone.com', 'pipigx.com',
+  'izuiyou.com', 'xiaochuankeji.cn',
+  'ppxvod.com', 'zjcdn.com',
+  'vlabvod.com',
+  'music.126.net', 'music.163.com',
+  'doubaocdn.com', 'doubao.com',
+];
+
+function mediaReferer(hostname) {
+  if (hostMatches(hostname, ['hdslb.com', 'bilibili.com', 'bilivideo.com', 'bilivideo.cn', 'akamaized.net'])) return 'https://www.bilibili.com/';
+  if (hostMatches(hostname, ['sinaimg.cn', 'weibo.com', 'weibocdn.com'])) return 'https://weibo.com/';
+  if (hostMatches(hostname, ['xhscdn.com', 'xiaohongshu.com'])) return 'https://www.xiaohongshu.com/';
+  if (hostMatches(hostname, ['szsttkj.com', 'ippzone.com', 'pipigx.com'])) return 'https://h5.pipigx.com/';
+  if (hostMatches(hostname, ['izuiyou.com', 'xiaochuankeji.cn'])) return 'https://www.izuiyou.com/';
+  if (hostMatches(hostname, ['ppxvod.com'])) return 'https://h5.pipix.com/';
+  if (hostMatches(hostname, ['vlabvod.com'])) return 'https://jimeng.jianying.com/';
+  if (hostMatches(hostname, ['music.126.net', 'music.163.com'])) return 'https://music.163.com/';
+  if (hostMatches(hostname, ['doubaocdn.com', 'doubao.com'])) return 'https://www.doubao.com/';
+  return 'https://www.ixigua.com/';
+}
+
+async function proxyMedia(request) {
+  let current = (new URL(request.url)).searchParams.get('url') || '';
+  for (let hop = 0; hop < 8; hop++) {
+    let u;
+    try { u = new URL(current); } catch { return json({ error: '媒体地址不正确', code: 'BAD_INPUT' }, 400); }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return json({ error: '媒体协议不支持', code: 'BAD_INPUT' }, 400);
+    if (!hostMatches(u.hostname, MEDIA_PROXY_HOSTS)) return json({ error: '不支持代理该域名', code: 'BAD_INPUT' }, 400);
+
+    const isZuiyouCdn = hostMatches(u.hostname, ['izuiyou.com', 'xiaochuankeji.cn']);
+    const headers = { 'user-agent': isZuiyouCdn ? MOBILE_UA : BROWSER_UA, Referer: mediaReferer(u.hostname) };
+    const range = request.headers.get('range');
+    if (range) headers.Range = range;
+    const ifRange = request.headers.get('if-range');
+    if (ifRange) headers['If-Range'] = ifRange;
+
+    let upstream;
+    try {
+      upstream = await fetch(u.toString(), {
+        method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+        redirect: 'manual',
+        headers,
+        signal: AbortSignal.timeout(isZuiyouCdn ? 25000 : 15000),
+      });
+    } catch {
+      return json({ error: '媒体源连接超时', code: 'UPSTREAM_TIMEOUT' }, 504);
+    }
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      const loc = upstream.headers.get('location');
+      await upstream.body?.cancel().catch(() => {});
+      if (!loc) return json({ error: '媒体跳转缺少目标地址', code: 'UPSTREAM' }, 502);
+      try { current = new URL(loc, u.toString()).toString(); } catch { return json({ error: '媒体跳转地址无效', code: 'UPSTREAM' }, 502); }
+      continue;
+    }
+
+    const out = {
+      'content-type': upstream.headers.get('content-type') || 'application/octet-stream',
+      'cache-control': 'public, max-age=3600',
+      'access-control-allow-origin': '*',
+      ...SECURITY,
+    };
+    for (const h of ['content-length', 'content-range', 'accept-ranges', 'content-disposition']) {
+      const v = upstream.headers.get(h);
+      if (v) out[h] = v;
+    }
+    return new Response(request.method === 'HEAD' ? null : upstream.body, { status: upstream.status, headers: out });
+  }
+  return json({ error: '媒体跳转次数过多', code: 'UPSTREAM' }, 502);
+}
 
 const intParam = (url, name, fallback = 0) => {
   const raw = url.searchParams.get(name);
@@ -183,7 +285,7 @@ const intParam = (url, name, fallback = 0) => {
  * @param {(request: Request) => string} adapters.clientIp
  */
 export function createApi({ cache, clientIp }) {
-  async function handleApi(request, waitUntil, config) {
+  async function handleApi(request, waitUntil, config, env = {}) {
     const background = (task) => {
       const p = Promise.resolve(task).catch(() => null);
       if (!waitUntil) return;
@@ -258,6 +360,36 @@ export function createApi({ cache, clientIp }) {
         }
         return null;
       }
+      if (parsed.platform === 'bilibili') {
+        return cached(keyOf(`bili:video:${parsed.id}:${parsed.page || 1}`), 600, () => getBilibiliVideo(parsed.url || parsed.id, parsed.page || 1));
+      }
+      if (parsed.platform === 'xiaohongshu') {
+        return cached(keyOf(`xhs:note:${parsed.url || parsed.id}`), 600, () => getXiaohongshuNote(parsed.url || parsed.id));
+      }
+      if (parsed.platform === 'weibo') {
+        return cached(keyOf(`weibo:item:${parsed.id}`), 600, () => getWeiboStatus(parsed.url || parsed.id));
+      }
+      if (parsed.platform === 'xigua') {
+        return cached(`xigua:video:${parsed.id}`, 600, () => getXiguaVideo(parsed.id));
+      }
+      if (parsed.platform === 'pipigx') {
+        return cached(`pipigx:post:${parsed.id}:${parsed.mid || ''}`, 600, () => getPipigxPost(parsed.id, parsed.mid));
+      }
+      if (parsed.platform === 'pipixia') {
+        return cached(`pipixia:item:${parsed.id}`, 600, () => getPipixiaItem(parsed.id));
+      }
+      if (parsed.platform === 'zuiyou') {
+        return cached(`zuiyou:post:${parsed.id}`, 300, () => getZuiyouPost(parsed.id));
+      }
+      if (parsed.platform === 'jimeng') {
+        return cached(`jimeng:item:${parsed.id}`, 600, () => getJimengItem(parsed.url || parsed.id));
+      }
+      if (parsed.platform === 'doubao') {
+        return cached(keyOf(`doubao:post:${parsed.id}`), 300, () => getDoubaoPost(parsed.url || parsed.id, { cookie: env?.DOUBAO_COOKIE || '' }));
+      }
+      if (parsed.platform === 'netease') {
+        return cached(`netease:song:${parsed.id}`, 600, () => getNeteaseSong(parsed.id));
+      }
       if (parsed.type === 'video' && parsed.id) {
         return cached(`aweme:v4:${parsed.id}`, 600, () => getAweme(parsed.id));
       }
@@ -292,15 +424,24 @@ export function createApi({ cache, clientIp }) {
         return json({ error: '请求格式错误' }, 400);
       }
       if (typeof body?.text !== 'string') return json({ error: '请求格式错误', code: 'BAD_INPUT' }, 400);
-      // Kuaishou links are handled by the SSR reader; anything else goes to the
-      // Douyin resolver, which rejects foreign hosts on its own.
-      const isKs = KUAISHOU_HINT.test(body.text);
-      // Share codes cost a 302 hop to resolve. A resolved *video* URL is stable
-      // (no signed query), so a repeat paste of the same code can skip that hop.
-      const shortKey = isKs ? `ks:short:${body.text.trim().slice(0, 180)}` : '';
+      const text = body.text;
+      let resolver = resolveShare;
+      let prefix = '';
+      if (KUAISHOU_HINT.test(text)) { resolver = resolveKuaishou; prefix = 'ks:short:'; }
+      else if (BILI_HINT.test(text)) { resolver = resolveBilibili; prefix = 'bili:short:'; }
+      else if (XHS_HINT.test(text)) { resolver = resolveXiaohongshu; prefix = 'xhs:short:'; }
+      else if (WEIBO_HINT.test(text)) { resolver = resolveWeibo; prefix = 'weibo:short:'; }
+      else if (XIGUA_HINT.test(text)) { resolver = resolveXigua; prefix = 'xigua:short:'; }
+      else if (PIPIGX_HINT.test(text)) { resolver = resolvePipigx; prefix = 'pipigx:short:'; }
+      else if (PPIXIA_HINT.test(text)) { resolver = resolvePipixia; prefix = 'pipixia:short:'; }
+      else if (ZUIYOU_HINT.test(text)) { resolver = resolveZuiyou; prefix = 'zuiyou:short:'; }
+      else if (JIMENG_HINT.test(text)) { resolver = resolveJimeng; prefix = 'jm:short:'; }
+      else if (DOUBAO_HINT.test(text)) { resolver = resolveDoubao; prefix = 'db:short:'; }
+      else if (NETEASE_HINT.test(text)) { resolver = resolveNetease; prefix = 'wy:short:'; }
+      const shortKey = prefix ? `${prefix}${text.trim().slice(0, 180)}` : '';
       let parsed = shortKey ? await cachePeek(shortKey) : null;
       if (!parsed) {
-        parsed = isKs ? await resolveKuaishou(body.text) : await resolveShare(body.text);
+        parsed = await resolver(text);
         if (shortKey && parsed?.type === 'video') {
           background(cached(shortKey, 1800, async () => parsed));
         }
@@ -315,7 +456,7 @@ export function createApi({ cache, clientIp }) {
         if (parsed.platform === 'kuaishou' && parsed.type === 'video' && data) {
           background(cached(`ks:cmt:v3:${parsed.id}:`, 300, () => getKuaishouComments(parsed.id, '')));
         }
-        return json({ ...parsed, data });
+        return json({ ...parsed, type: data?.type || parsed.type, data });
       }
       return json(parsed);
     }
@@ -440,6 +581,81 @@ export function createApi({ cache, clientIp }) {
       // id instead so refreshes and re-pastes land on the same cache entry.
       const data = await readThrough(`ks:live:${ksRoomKey(id)}`, 15, () => getKuaishouLive(id), url.searchParams.get('fresh') === '1');
       return json(data);
+    }
+
+    if (path === '/api/bili/video') {
+      const q = (url.searchParams.get('q') || url.searchParams.get('id') || '').trim();
+      const page = Math.max(1, intParam(url, 'p', 1) || 1);
+      if (!q || q.length > 300) return json({ error: 'B 站作品参数不正确', code: 'BAD_INPUT' }, 400);
+      const data = await readThrough(`bili:video:${q}:${page}`, 600, () => getBilibiliVideo(q, page));
+      return json(data);
+    }
+
+    if (path === '/api/xhs/note') {
+      const q = (url.searchParams.get('q') || url.searchParams.get('id') || '').trim();
+      if (!q || q.length > 2000) return json({ error: '小红书笔记参数不正确', code: 'BAD_INPUT' }, 400);
+      const data = await readThrough(`xhs:note:${q}`, 600, () => getXiaohongshuNote(q));
+      return json(data);
+    }
+
+    if (path === '/api/weibo/status') {
+      const q = (url.searchParams.get('q') || url.searchParams.get('id') || '').trim();
+      if (!q || q.length > 2000) return json({ error: '微博作品参数不正确', code: 'BAD_INPUT' }, 400);
+      const data = await readThrough(`weibo:item:${q}`, 600, () => getWeiboStatus(q));
+      return json(data);
+    }
+
+    if (path === '/api/xigua/video') {
+      const q = (url.searchParams.get('q') || url.searchParams.get('id') || '').trim();
+      if (!q || q.length > 2000) return json({ error: '西瓜/头条作品参数不正确', code: 'BAD_INPUT' }, 400);
+      const data = await readThrough(`xigua:video:${q}`, 600, () => getXiguaVideo(q));
+      return json(data);
+    }
+
+    if (path === '/api/pipigx/post') {
+      const q = (url.searchParams.get('q') || url.searchParams.get('id') || '').trim();
+      if (!q || q.length > 2000) return json({ error: '皮皮搞笑作品参数不正确', code: 'BAD_INPUT' }, 400);
+      const data = await readThrough(keyOf(`pipigx:q:${q}`), 600, () => getPipigxPost(q));
+      return json(data);
+    }
+
+    if (path === '/api/pipixia/item') {
+      const q = (url.searchParams.get('q') || url.searchParams.get('id') || '').trim();
+      if (!q || q.length > 2000) return json({ error: '皮皮虾作品参数不正确', code: 'BAD_INPUT' }, 400);
+      const data = await readThrough(keyOf(`pipixia:q:${q}`), 600, () => getPipixiaItem(q));
+      return json(data);
+    }
+
+    if (path === '/api/zuiyou/post') {
+      const q = (url.searchParams.get('q') || url.searchParams.get('id') || '').trim();
+      if (!q || q.length > 2000) return json({ error: '最右作品参数不正确', code: 'BAD_INPUT' }, 400);
+      const data = await readThrough(keyOf(`zuiyou:q:${q}`), 300, () => getZuiyouPost(q));
+      return json(data);
+    }
+
+    if (path === '/api/jimeng/item') {
+      const q = (url.searchParams.get('q') || url.searchParams.get('id') || '').trim();
+      if (!q || q.length > 2000) return json({ error: '即梦作品参数不正确', code: 'BAD_INPUT' }, 400);
+      const data = await readThrough(keyOf(`jm:q:${q}`), 600, () => getJimengItem(q));
+      return json(data);
+    }
+
+    if (path === '/api/doubao/post') {
+      const q = (url.searchParams.get('q') || url.searchParams.get('id') || '').trim();
+      if (!q || q.length > 2000) return json({ error: '豆包分享参数不正确', code: 'BAD_INPUT' }, 400);
+      const data = await readThrough(keyOf(`db:q:${q}`), 300, () => getDoubaoPost(q, { cookie: env?.DOUBAO_COOKIE || '' }));
+      return json(data);
+    }
+
+    if (path === '/api/netease/song') {
+      const q = (url.searchParams.get('q') || url.searchParams.get('id') || '').trim();
+      if (!q || q.length > 2000) return json({ error: '网易云歌曲参数不正确', code: 'BAD_INPUT' }, 400);
+      const data = await readThrough(keyOf(`wy:q:${q}`), 600, () => getNeteaseSong(q));
+      return json(data);
+    }
+
+    if (path === '/api/media/proxy') {
+      return proxyMedia(request);
     }
 
     if (path === '/api/hot') {
