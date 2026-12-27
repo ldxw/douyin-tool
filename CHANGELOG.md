@@ -1,5 +1,15 @@
 # 更新日志
 
+## 1.16.1 — 2026-12-27
+
+**修复抖音作品「下载音频」返回 HTTP 400**
+
+- 抖音归一化结果（作品、主页、直播间、分享解析）补上 `platform: 'douyin'`，前端 `proxiedMediaUrl` 对抖音恢复正常直连 CDN，不再误走媒体代理。
+- `/api/media/proxy` 白名单新增 `douyinstatic.com`（音频 CDN）、`douyinpic.com`（封面）、`douyincdn.com`，并为其配置 `Referer: https://www.douyin.com/`，旧页面缓存（缺 `platform`）走代理也能下载。
+- 抖音音频补充 `music.ext` 扩展名（按直链后缀识别 mp3 / m4a / aac / wav / ogg / flac，缺省 `mp3`），下载文件名扩展名与真实格式一致。
+- 抖音音频 CDN 节点出口不稳定时（`sfN-cdn-tos.douyinstatic.com` 超时）自动回退到 `sf3` / `sf6` 备用节点，首字节超时降到 8 秒，避免代理拉流 504。
+- 服务端作品缓存键升到 `aweme:v6`，前端解析缓存键升到 `dy-view-cache-v6`，避免读到缺字段的旧缓存；补充单测与 API 端到端抖音音频代理拉流断言，资源版本号统一升到 `1.16.1`。
+
 ## 1.16.0 — 2026-12-27
 
 **新增即梦 AI、豆包 AI、网易云音乐三个平台的免登录解析下载**

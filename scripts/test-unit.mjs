@@ -15,7 +15,7 @@ import {
   replaceConfigStrings, applySiteConfigToDocument,
 } from '../public/site-config-client.js';
 import { normalizeHotList } from '../src/lib/hot.js';
-import { pickTopicVideoId, HOT_PAGE_SHELL_BYTES, normalizeAweme } from '../src/lib/douyin.js';
+import { pickTopicVideoId, HOT_PAGE_SHELL_BYTES, normalizeAweme, parseDouyinUrl } from '../src/lib/douyin.js';
 import { isBilibiliHost, extractBilibiliUrl, parseBilibiliUrl } from '../src/lib/bilibili.js';
 import { isXiaohongshuHost, extractXiaohongshuUrl, parseXiaohongshuUrl } from '../src/lib/xiaohongshu.js';
 import { isWeiboHost, extractWeiboUrl, parseWeiboUrl } from '../src/lib/weibo.js';
@@ -555,6 +555,22 @@ test('normalizeAweme keeps Live Photo video_url alongside static cover', () => {
   assert.equal(a.images[2].video_id, 'v2700fgi0000clip2');
   assert.equal(a.images[3].video_url, '');
   assert.equal(a.images[3].video_id, '');
+});
+
+test('normalizeAweme and parseDouyinUrl tag platform douyin and music ext', () => {
+  const a = normalizeAweme({
+    aweme_id: '7707966273220995301',
+    desc: 'demo',
+    music: { title: '原声', author: '作者', play_url: { url_list: ['https://sf11-cdn-tos.douyinstatic.com/obj/ies-music/7704161781544995594.mp3'] } },
+  });
+  assert.equal(a.platform, 'douyin');
+  assert.equal(a.music.ext, 'mp3');
+  assert.equal(normalizeAweme({ aweme_id: '1', music: { play_url: { url_list: ['https://cdn.example.com/a.m4a?x=1'] } } }).music.ext, 'm4a');
+  assert.equal(normalizeAweme({ aweme_id: '1', music: {} }).music.ext, 'mp3');
+
+  assert.equal(parseDouyinUrl('https://www.douyin.com/video/7707966273220995301')?.platform, 'douyin');
+  assert.equal(parseDouyinUrl('https://www.douyin.com/user/MS4wLjABAAAAabcdefghijklmnopqrstuvwxyz')?.platform, 'douyin');
+  assert.equal(parseDouyinUrl('https://live.douyin.com/646041702694')?.platform, 'douyin');
 });
 
 test('hot page shell threshold stays well under a real SSR page', () => {

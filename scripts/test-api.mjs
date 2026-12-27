@@ -62,6 +62,11 @@ const aweme = await get(`/api/aweme?id=${VIDEO}`);
 ok('aweme video', aweme.res.ok && aweme.data?.type === 'video' && aweme.data?.video?.qualities?.length > 0, `${aweme.data?.video?.qualities?.length || 0} qualities, ${aweme.ms}ms`);
 ok('aweme default CDN', /^https:\/\//.test(aweme.data?.video?.default_url || ''));
 ok('aweme video id', /^[A-Za-z0-9_-]{8,}$/.test(aweme.data?.video?.video_id || ''), aweme.data?.video?.video_id);
+ok('aweme platform + music ext', aweme.data?.platform === 'douyin' && /^https:\/\//.test(aweme.data?.music?.url || '') && aweme.data?.music?.ext === 'mp3', `${aweme.data?.platform} · ${aweme.data?.music?.ext}`);
+if (aweme.data?.music?.url) {
+  const p = await proxyStream(aweme.data.music.url);
+  ok('douyin audio stream via media proxy', [200, 206].includes(p.status) && p.type.includes('audio'), `HTTP ${p.status} ${p.type}`);
+} else ok('douyin audio stream via media proxy', false, 'no music url');
 const cdn = await get(`/api/video-url?vid=${encodeURIComponent(aweme.data?.video?.video_id || '')}&ratio=1080p`);
 ok('video cdn url', cdn.res.ok && /(douyinvod|zjcdn|douyincdn)\.com/.test(cdn.data?.url || ''), (cdn.data?.url || '').slice(0, 42));
 const badRatio = await get(`/api/video-url?vid=${encodeURIComponent(aweme.data?.video?.video_id || '')}&ratio=4k`);

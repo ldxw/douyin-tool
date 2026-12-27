@@ -684,7 +684,7 @@ Google 的 sitemap 提交需要 Search Console 账户授权，仓库不会伪造
 | GET | `/api/jimeng/item?q=` | 即梦 AI 作品（`q` 为作品链接、纯作品 ID 或分享口令，视频或 AI 生图） |
 | GET | `/api/doubao/post?q=` | 豆包 AI 分享（`q` 为分享链接、纯 `share_id` 或分享口令；可选环境变量 `DOUBAO_COOKIE` 用于少数无公开播放信息的视频换原画） |
 | GET | `/api/netease/song?q=` | 网易云音乐单曲（`q` 为单曲链接、纯歌曲 ID 或分享口令） |
-| GET | `/api/media/proxy?url=` | 白名单媒体流式中转（带平台 Referer、透传 Range、返回 `access-control-allow-origin: *`；白名单后缀含 `byteimg.com`、`zjcdn.com`、`vlabvod.com`、`doubaocdn.com`、`doubao.com`、`music.126.net`、`music.163.com` 及各扩展平台 CDN） |
+| GET | `/api/media/proxy?url=` | 白名单媒体流式中转（带平台 Referer、透传 Range、返回 `access-control-allow-origin: *`；白名单后缀含 `byteimg.com`、`douyinstatic.com`、`douyinpic.com`、`douyincdn.com`、`zjcdn.com`、`vlabvod.com`、`doubaocdn.com`、`doubao.com`、`music.126.net`、`music.163.com` 及各扩展平台 CDN） |
 
 错误统一返回 `{ "error": "...", "code": "..." }`，HTTP 状态码对应 400 / 404 / 405 / 413 / 429 / 502 / 504。
 

@@ -197,6 +197,7 @@ const MEDIA_PROXY_HOSTS = [
   'xhscdn.com', 'xiaohongshu.com',
   'toutiao.com', 'ixigua.com', 'pstatp.com', 'toutiaoimg.com', 'toutiaocdn.com', 'toutiaocdn.net',
   'toutiaovod.com', 'bytecdn.cn', 'byteimg.com', 'douyinvod.com',
+  'douyinstatic.com', 'douyinpic.com', 'douyincdn.com',
   'szsttkj.com', 'ippzone.com', 'pipigx.com',
   'izuiyou.com', 'xiaochuankeji.cn',
   'ppxvod.com', 'zjcdn.com',
@@ -215,11 +216,20 @@ function mediaReferer(hostname) {
   if (hostMatches(hostname, ['vlabvod.com'])) return 'https://jimeng.jianying.com/';
   if (hostMatches(hostname, ['music.126.net', 'music.163.com'])) return 'https://music.163.com/';
   if (hostMatches(hostname, ['doubaocdn.com', 'doubao.com'])) return 'https://www.doubao.com/';
+  if (hostMatches(hostname, ['douyinvod.com', 'douyinstatic.com', 'douyinpic.com', 'douyincdn.com', 'zjcdn.com'])) return 'https://www.douyin.com/';
   return 'https://www.ixigua.com/';
 }
 
 // Alternate CDN hosts serving identical paths, tried in order when a node times out.
 function cdnFallbackUrls(u) {
+  if (hostMatches(u.hostname, ['douyinstatic.com']) && /^sf\d+-cdn-tos\./.test(u.hostname)) {
+    const hosts = [u.hostname, 'sf3-cdn-tos.douyinstatic.com', 'sf6-cdn-tos.douyinstatic.com'];
+    return [...new Set(hosts)].map((h) => {
+      const copy = new URL(u.toString());
+      copy.hostname = h;
+      return copy.toString();
+    });
+  }
   if (!hostMatches(u.hostname, ['szsttkj.com'])) return [u.toString()];
   const hosts = [u.hostname, 'xlal-ppvideo.szsttkj.com', 'video03.szsttkj.com', 'video01.szsttkj.com'];
   const unique = [...new Set(hosts)];
@@ -242,7 +252,7 @@ async function proxyMedia(request) {
     const candidates = cdnFallbackUrls(u);
     // Bound only time-to-headers. A persistent AbortSignal.timeout would also abort the
     // response body mid-download once the timer fires.
-    const headerTimeoutMs = hostMatches(u.hostname, ['szsttkj.com']) ? 8000 : (isZuiyouCdn ? 25000 : 15000);
+    const headerTimeoutMs = hostMatches(u.hostname, ['szsttkj.com', 'douyinstatic.com']) ? 8000 : (isZuiyouCdn ? 25000 : 15000);
     const range = request.headers.get('range');
     const ifRange = request.headers.get('if-range');
 
@@ -425,7 +435,7 @@ export function createApi({ cache, clientIp }) {
         return cached(`netease:song:${parsed.id}`, 600, () => getNeteaseSong(parsed.id));
       }
       if (parsed.type === 'video' && parsed.id) {
-        return cached(`aweme:v4:${parsed.id}`, 600, () => getAweme(parsed.id));
+        return cached(`aweme:v6:${parsed.id}`, 600, () => getAweme(parsed.id));
       }
       return null;
     }
@@ -498,7 +508,7 @@ export function createApi({ cache, clientIp }) {
     if (path === '/api/aweme') {
       const id = (url.searchParams.get('id') || '').trim();
       if (!/^\d{8,}$/.test(id)) return json({ error: '作品 ID 不正确' }, 400);
-      const data = await readThrough(`aweme:v5:${id}`, 600, () => getAweme(id), url.searchParams.get('fresh') === '1');
+      const data = await readThrough(`aweme:v6:${id}`, 600, () => getAweme(id), url.searchParams.get('fresh') === '1');
       return json(data);
     }
 
@@ -716,7 +726,7 @@ export function createApi({ cache, clientIp }) {
         cookie: config?.HOT_AC_COOKIE || acCookie(HOT_AC),
       }));
       // 顺手把作品详情一起带上：前端点进去就不用再打一次 /api/aweme。
-      const data = await readThrough(`aweme:v4:${mapping.aweme_id}`, 600, () => getAweme(mapping.aweme_id))
+      const data = await readThrough(`aweme:v6:${mapping.aweme_id}`, 600, () => getAweme(mapping.aweme_id))
         .catch(() => null);
       return json({ ...mapping, data }, 200, { 'cache-control': 'public, max-age=300, s-maxage=1800' });
     }

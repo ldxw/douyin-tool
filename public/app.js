@@ -1,10 +1,10 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.16.0';
-import { buildZipBlob, crc32 } from './zip.js?v=1.16.0';
+} from './site-config-client.js?v=1.16.1';
+import { buildZipBlob, crc32 } from './zip.js?v=1.16.1';
 
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.16.1';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -855,7 +855,7 @@ function openHistoryModal(type) {
 }
 
 /* ================= view result cache ================= */
-const VIEW_CACHE_KEY = 'dy-view-cache-v5';
+const VIEW_CACHE_KEY = 'dy-view-cache-v6';
 const VIEW_CACHE_TTL = 30 * 60 * 1000;
 function readViewCache() {
   try {

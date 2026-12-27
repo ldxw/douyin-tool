@@ -205,14 +205,14 @@ export function parseDouyinUrl(raw) {
 
   if (host === 'live.douyin.com' || host === 'webcast.douyin.com') {
     const rid = path.split('/').filter(Boolean)[0];
-    if (/^\d{5,}$/.test(rid || '')) return { type: 'live', web_rid: rid, url: raw };
+    if (/^\d{5,}$/.test(rid || '')) return { platform: 'douyin', type: 'live', web_rid: rid, url: raw };
   }
   const video = path.match(/\/(?:share\/)?(?:video|note)\/(\d{8,})/);
-  if (video) return { type: 'video', id: video[1], url: raw };
+  if (video) return { platform: 'douyin', type: 'video', id: video[1], url: raw };
   const modal = url.searchParams.get('modal_id');
-  if (modal && /^\d{8,}$/.test(modal)) return { type: 'video', id: modal, url: raw };
+  if (modal && /^\d{8,}$/.test(modal)) return { platform: 'douyin', type: 'video', id: modal, url: raw };
   const user = path.match(/\/(?:share\/)?user\/([A-Za-z0-9_-]{20,})/);
-  if (user) return { type: 'user', sec_uid: user[1], url: raw };
+  if (user) return { platform: 'douyin', type: 'user', sec_uid: user[1], url: raw };
   return null;
 }
 
@@ -281,7 +281,7 @@ async function resolveLiveReflow(rawUrl) {
       // The page embeds this as plain JSON or as a doubly escaped JSON string
       // (\"webRid\":\"511980830409\"), so accept both shapes.
       const hit = html.match(/"webRid"\s*:\s*"(\d{5,})"/) || html.match(/webRid[^0-9]{0,16}(\d{5,})/);
-      if (hit) return { type: 'live', web_rid: hit[1], room_id: reflow[1], url: rawUrl };
+      if (hit) return { platform: 'douyin', type: 'live', web_rid: hit[1], room_id: reflow[1], url: rawUrl };
     }
   } catch { /* fall back to profile */ }
 
@@ -291,7 +291,7 @@ async function resolveLiveReflow(rawUrl) {
     const resolved = await resolveUser(sec);
     const profile = await getProfile(resolved.sec_uid, { timeout: 12000, retries: 0 });
     if (profile?.web_rid && /^\d{5,}$/.test(profile.web_rid)) {
-      return { type: 'live', web_rid: profile.web_rid, room_id: reflow[1], url: rawUrl };
+      return { platform: 'douyin', type: 'live', web_rid: profile.web_rid, room_id: reflow[1], url: rawUrl };
     }
   } catch { /* fall through to unsupported URL */ }
   return null;
@@ -310,7 +310,7 @@ export async function resolveShare(text) {
 
   const url = extractUrl(input);
   if (!url) {
-    if (/^\d{8,}$/.test(input)) return { type: 'video', id: input, url: `${WWW}/video/${input}` };
+    if (/^\d{8,}$/.test(input)) return { platform: 'douyin', type: 'video', id: input, url: `${WWW}/video/${input}` };
     throw new DouyinError('没有找到抖音链接，请检查是否复制完整', 'BAD_INPUT', 400);
   }
   let urlHost = '';
@@ -341,6 +341,10 @@ export async function resolveShare(text) {
 
 const pickUrl = (obj) => obj?.url_list?.[0] || '';
 const num = (v) => (typeof v === 'number' ? v : Number(v) || 0);
+const musicExt = (url) => {
+  const m = String(url || '').match(/\.(mp3|m4a|aac|wav|ogg|flac)(?:[?#]|$)/i);
+  return m ? m[1].toLowerCase() : 'mp3';
+};
 
 function resolutionFromGear(gear = '', addr = {}) {
   const m = String(gear).match(/(?:normal_|low_)?(\d{3,4})(?:_|$)/);
@@ -448,8 +452,10 @@ export function normalizeAweme(a) {
   const stats = a.statistics || {};
   const cover = video.cover || video.origin_cover || {};
   const qualities = isImages ? [] : buildQualities(video);
+  const musicUrl = pickUrl(music.play_url);
 
   return {
+    platform: 'douyin',
     id: String(a.aweme_id || ''),
     type: isImages ? 'images' : 'video',
     desc: a.desc || '',
@@ -480,8 +486,9 @@ export function normalizeAweme(a) {
     music: {
       title: music.title || music.music_name || '',
       author: music.author || music.owner_nickname || '',
-      url: pickUrl(music.play_url),
+      url: musicUrl,
       cover: pickUrl(music.cover_large) || pickUrl(music.cover_medium),
+      ext: musicExt(musicUrl),
     },
     video: {
       video_id: video.play_addr?.uri || '',
@@ -556,6 +563,7 @@ export function normalizeUser(u) {
     try { room = JSON.parse(room); } catch { room = null; }
   }
   return {
+    platform: 'douyin',
     sec_uid: u.sec_uid || '',
     uid: String(u.uid || ''),
     nickname: u.nickname || '',
@@ -612,6 +620,7 @@ export function normalizeRoom(room, webRid) {
   const stats = room.stats || {};
   const streams = normalizeStreams(room.stream_url || {}, room.web_stream_url || {});
   return {
+    platform: 'douyin',
     room_id: String(room.id_str || room.id || ''),
     web_rid: String(webRid || ''),
     title: room.title || '',
