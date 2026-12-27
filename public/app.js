@@ -1,10 +1,11 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.12.4';
-import { buildZipBlob, crc32 } from './zip.js?v=1.12.4';
+} from './site-config-client.js?v=1.12.5';
+import { buildZipBlob, crc32 } from './zip.js?v=1.12.5';
+import { inspectMp4Codecs } from './mp4-codec.js?v=1.12.5';
 
-const APP_VERSION = '1.12.4';
+const APP_VERSION = '1.12.5';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -674,27 +675,42 @@ function paintGifJob(job, pct, meta) {
   if (job.btn) downloadButtonProgress(job.btn, pct === null ? null : Math.round(pct));
 }
 
-async function extractVideoFrames(blob, job, onFrac) {
-  const url = URL.createObjectURL(blob);
+async function extractVideoFrames(source, job, onFrac, { crossOrigin = false } = {}) {
+  const isBlob = source instanceof Blob;
+  const blobUrl = isBlob ? URL.createObjectURL(source) : '';
+  const src = isBlob ? blobUrl : String(source || '');
+  if (!src) throw new Error('没有可用的视频源');
   const video = document.createElement('video');
+  // Direct CDN stream playback needs crossOrigin for canvas readback. blob: URLs are
+  // same-origin and must NOT carry crossOrigin (breaks decoding on some Android builds).
+  if (!isBlob && crossOrigin) video.crossOrigin = 'anonymous';
   video.muted = true;
   video.playsInline = true;
   video.preload = 'auto';
-  video.src = url;
+
+  const decodeError = (code = 0) => {
+    const text = code === 4 ? '片段编码不被当前浏览器支持'
+      : code === 3 ? '视频数据损坏或解码失败'
+        : code === 2 ? '视频读取网络错误' : '视频解码失败';
+    const err = new Error(`${text}${code ? `（错误码 ${code}）` : ''}`);
+    err.decodeFailed = code === 3 || code === 4;
+    return err;
+  };
+
+  video.src = src;
   try {
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('视频加载超时')), 20000);
-      video.onloadeddata = () => { clearTimeout(timer); resolve(); };
-      video.onerror = () => {
-        clearTimeout(timer);
-        const code = video.error?.code || 0;
-        const text = code === 4 ? '片段编码不被当前浏览器支持'
-          : code === 3 ? '视频数据损坏或解码失败'
-            : code === 2 ? '视频读取网络错误' : '视频解码失败';
-        const err = new Error(`${text}${code ? `（错误码 ${code}）` : ''}`);
-        err.decodeFailed = code === 3 || code === 4;
+      const timer = setTimeout(() => {
+        cleanup();
+        const err = new Error('视频加载超时');
+        err.decodeFailed = true;
         reject(err);
-      };
+      }, 20000);
+      const cleanup = () => { clearTimeout(timer); video.removeEventListener('loadeddata', onReady); video.removeEventListener('error', onError); };
+      const onReady = () => { cleanup(); resolve(); };
+      const onError = () => { const code = video.error?.code || 4; cleanup(); reject(decodeError(code)); };
+      video.addEventListener('loadeddata', onReady);
+      video.addEventListener('error', onError);
     });
     if (job.canceled) throw new DOMException('canceled', 'AbortError');
     const vw = video.videoWidth || 480;
@@ -737,15 +753,23 @@ async function extractVideoFrames(blob, job, onFrac) {
           onFrac?.(1);
           settle(resolve);
         };
+        const onVideoError = () => {
+          settle(reject, decodeError(video.error?.code || 3));
+        };
         const settle = (done, arg) => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
           video.removeEventListener('ended', onEnded);
+          video.removeEventListener('error', onVideoError);
           video.pause();
           done(arg);
         };
-        const timer = setTimeout(() => settle(reject, new Error('视频抽帧超时')), 25000);
+        const timer = setTimeout(() => {
+          const err = new Error('视频抽帧超时');
+          err.decodeFailed = true;
+          settle(reject, err);
+        }, 25000);
         const onFrame = (_now, meta) => {
           if (settled) return;
           if (job.canceled) {
@@ -772,18 +796,25 @@ async function extractVideoFrames(blob, job, onFrac) {
           video.requestVideoFrameCallback(onFrame);
         };
         video.addEventListener('ended', onEnded);
+        video.addEventListener('error', onVideoError);
         video.playbackRate = Math.min(4, Math.max(2, duration / 2.5));
         video.requestVideoFrameCallback(onFrame);
-        video.play().catch((err) => settle(reject, err));
+        video.play().catch((err) => {
+          if (err?.name === 'NotSupportedError' && err.decodeFailed === undefined) err.decodeFailed = true;
+          settle(reject, err);
+        });
       });
     } else {
       for (let i = 0; i < count; i++) {
         if (job.canceled) throw new DOMException('canceled', 'AbortError');
         const t = Math.min(Math.max(0, duration - 0.02), i * step);
         await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => { video.removeEventListener('seeked', done); reject(new Error('视频抽帧超时')); }, 8000);
-          const done = () => { clearTimeout(timer); video.removeEventListener('seeked', done); resolve(); };
+          const cleanup = () => { clearTimeout(timer); video.removeEventListener('seeked', done); video.removeEventListener('error', onError); };
+          const timer = setTimeout(() => { cleanup(); const err = new Error('视频抽帧超时'); err.decodeFailed = true; reject(err); }, 8000);
+          const done = () => { cleanup(); resolve(); };
+          const onError = () => { cleanup(); reject(decodeError(video.error?.code || 3)); };
           video.addEventListener('seeked', done);
+          video.addEventListener('error', onError);
           video.currentTime = t;
         });
         grab();
@@ -794,7 +825,7 @@ async function extractVideoFrames(blob, job, onFrac) {
   } finally {
     video.removeAttribute('src');
     video.load?.();
-    URL.revokeObjectURL(url);
+    if (blobUrl) URL.revokeObjectURL(blobUrl);
   }
 }
 
@@ -831,11 +862,44 @@ function encodeGifInWorker({ frames, delays, width, height }, job, onFrac) {
   });
 }
 
+// Probe the MP4 stsd sample entries without downloading the whole clip. Returns
+// inspectMp4Codecs() result, or null when moov lies beyond the byte range.
+async function probeMp4CodecsRemote(url, signal) {
+  try {
+    const res = await fetch(url, { headers: { Range: 'bytes=0-262143' }, signal });
+    if (!res.ok) { res.body?.cancel(); return null; }
+    const info = inspectMp4Codecs(new Uint8Array(await res.arrayBuffer()));
+    return info.conclusive ? info : null;
+  } catch { return null; }
+}
+
+function probeMp4CodecsBlob(blob) {
+  if (!blob || !blob.size) return null;
+  return blob.slice(0, 262144).arrayBuffer().then((ab) => {
+    const info = inspectMp4Codecs(new Uint8Array(ab));
+    return info.conclusive ? info : null;
+  }).catch(() => null);
+}
+
+async function resolveLiveClipUrl(videoId, fallbackUrl = '', ratio = '1080p') {
+  const vid = String(videoId || '').trim();
+  if (!vid) return fallbackUrl;
+  const got = await api(`/api/video-url?vid=${encodeURIComponent(vid)}&ratio=${encodeURIComponent(ratio)}`);
+  return got?.url || fallbackUrl;
+}
+
+// Returns true only when this failure is a decode/codec failure worth switching source
+// (not a user cancel or a network idle abort).
+function isDecodeFailure(err, job) {
+  if (!err || job.canceled || job.controller.signal.aborted) return false;
+  return Boolean(err.decodeFailed || err.name === 'NotSupportedError');
+}
+
 async function mp4BlobToGifBytes(blob, job, label, fromPct, spanPct, item = null) {
-  const encode = async (b) => {
-    const sample = await extractVideoFrames(b, job, (p) => {
+  const encode = async (src, { crossOrigin = false } = {}) => {
+    const sample = await extractVideoFrames(src, job, (p) => {
       paintGifJob(job, fromPct + p * spanPct * 0.45, `${label} · 抽帧中`);
-    });
+    }, { crossOrigin });
     paintGifJob(job, fromPct + spanPct * 0.45, `${label} · 合成 GIF…`);
     const bytes = await encodeGifInWorker(sample, job, (p) => {
       paintGifJob(job, fromPct + (0.45 + p * 0.55) * spanPct, `${label} · 合成 GIF ${Math.round(p * 100)}%`);
@@ -843,32 +907,66 @@ async function mp4BlobToGifBytes(blob, job, label, fromPct, spanPct, item = null
     if (!bytes.length) throw new Error('GIF 为空');
     return bytes;
   };
-  try {
-    return await encode(blob);
-  } catch (err) {
-    const canRetry = item?.videoId && !job.canceled && !job.controller.signal.aborted
-      && (err?.decodeFailed || err?.name === 'NotSupportedError');
-    if (!canRetry) throw err;
-    // play_addr_h264 may fall back to H.265 when h264 is absent; re-sign via
-    // iesdouyin play which serves a transcodable H.264 stream.
-    paintGifJob(job, fromPct, `${label} · 换兼容源重试…`);
-    const freshUrl = await resolveLiveClipUrl(item.videoId, '');
-    const freshBlob = await fetchLiveClipBlob(job, { url: freshUrl, videoId: '' }, `${label} · 重新下载实况…`, (r, t) => {
-      const frac = t ? r / t : 0;
-      paintGifJob(job, fromPct + frac * spanPct * 0.12, `${label} · 重新下载实况 ${fmtBytes(r)}`);
-    });
-    return encode(freshBlob);
-  }
-}
 
-// Live Photo clip URLs on Douyin CDN expire after ~1 hour (403 afterwards).
-// Resolve a fresh CORS-enabled URL from the clip's video_id right before use,
-// falling back to the signed URL only when video_id is missing.
-async function resolveLiveClipUrl(videoId, fallbackUrl = '') {
-  const vid = String(videoId || '').trim();
-  if (!vid) return fallbackUrl;
-  const got = await api(`/api/video-url?vid=${encodeURIComponent(vid)}&ratio=1080p`);
-  return got?.url || fallbackUrl;
+  // Resolve fresh CDN URLs for H.264 candidates, skipping duplicates and the URL that already failed.
+  const usedUrls = new Set();
+  const buildCandidates = async () => {
+    const list = [];
+    const add = (u, mode, tag) => {
+      if (!u || usedUrls.has(u) || list.some((c) => c.url === u)) return;
+      list.push({ url: u, mode, tag });
+    };
+    // 1) Explicit non-H.265 gear URLs (play_addr_h264 / bit_rate !is_h265) streamed via crossOrigin <video>.
+    for (const u of (Array.isArray(item?.h264Urls) ? item.h264Urls : []).slice(0, 4)) add(u, 'stream', 'H.264 兼容档');
+    // 2) iesdouyin play re-sign at lower ratios (transcode may differ from the 1080p stream).
+    if (item?.videoId) {
+      for (const ratio of ['540p', '360p', '720p']) {
+        try {
+          add(await resolveLiveClipUrl(item.videoId, '', ratio), 'stream', `转码流 ${ratio}`);
+        } catch {}
+      }
+    }
+    return list;
+  };
+
+  // Inspect the local blob's stsd first: if it is clearly HEVC/non-avc1, don't waste a
+  // failing <video> round — go straight to streaming candidates.
+  const initialInfo = await probeMp4CodecsBlob(blob);
+  try {
+    if (initialInfo?.likelyUnsupported) {
+      const err = new Error('片段编码不被当前浏览器支持');
+      err.decodeFailed = true;
+      throw err;
+    }
+    return await encode(blob);
+  } catch (firstErr) {
+    if (!isDecodeFailure(firstErr, job) || !(item?.videoId || item?.url)) throw firstErr;
+
+    let candidates = [];
+    try { candidates = await buildCandidates(); } catch {}
+    if (!candidates.length) {
+      if (job.canceled || job.controller.signal.aborted) throw firstErr;
+      throw new Error(`${firstErr.message}（当前安卓浏览器不支持该编码，可改用「下载实况 MP4」）`);
+    }
+
+    for (let i = 0; i < candidates.length; i++) {
+      if (job.canceled || job.controller.signal.aborted) throw firstErr;
+      const c = candidates[i];
+      paintGifJob(job, fromPct, `${label} · 换兼容源重试（${i + 1}/${candidates.length}）…`);
+      try {
+        // Streaming via crossOrigin <video> avoids the blob: media pipeline that mobile
+        // Edge/Chromium frequently rejects with MEDIA_ERR_SRC_NOT_SUPPORTED (code 4).
+        const codecs = await probeMp4CodecsRemote(c.url, job.controller.signal);
+        if (codecs?.likelyUnsupported) continue;
+        return await encode(c.url, { crossOrigin: true });
+      } catch (err) {
+        if (job.canceled || job.controller.signal.aborted) throw firstErr;
+        // Non-codec failures (network, timeout) on one candidate shouldn't stop the rest.
+        continue;
+      }
+    }
+    throw new Error(`${firstErr.message}（已尝试全部 H.264 兼容源仍失败，可改用「下载实况 MP4」）`);
+  }
 }
 function livePlayUrl(videoId, fallbackUrl = '') {
   if (videoId) {
@@ -914,7 +1012,7 @@ async function fetchLiveClipBlob(job, item, label, onProgress) {
   return fetchValid(fresh, label);
 }
 
-async function downloadLiveGif(url, filename, btn = null, videoId = '') {
+async function downloadLiveGif(url, filename, btn = null, videoId = '', h264Urls = []) {
   if (!url && !videoId) { toast('没有可用的实况视频', 'err'); return false; }
   const target = safeFileName(filename, 'live-photo.gif').replace(/\.mp4$/i, '.gif');
   const job = dlCreateJob(`转 GIF · ${target}`, { canPause: false, btn });
@@ -925,7 +1023,7 @@ async function downloadLiveGif(url, filename, btn = null, videoId = '') {
       const frac = total ? received / total : 0;
       paintGifJob(job, frac * 35, `下载实况片段 · ${fmtBytes(received)}${total ? ` / ${fmtBytes(total)}` : ''}`);
     });
-    const bytes = await mp4BlobToGifBytes(blob, job, '正在转换', 35, 65, { url, videoId });
+    const bytes = await mp4BlobToGifBytes(blob, job, '正在转换', 35, 65, { url, videoId, h264Urls });
     if (job.canceled) throw new DOMException('canceled', 'AbortError');
     dlSaveBlob(new Blob([bytes], { type: 'image/gif' }), target);
     dlDropJob(job, { message: `已保存 GIF（${fmtBytes(bytes.length)}）`, delay: 1800 });
@@ -1010,7 +1108,7 @@ async function downloadLiveGifMany(items, baseName = 'live-gif', btn = null) {
 function liveGifItems(a) {
   const base = awemeFileBase(a);
   return (a?.images || [])
-    .map((x, i) => (hasLiveClip(x) ? { url: x.video_url || '', videoId: x.video_id || '', name: livePhotoGifFileName(base, i) } : null))
+    .map((x, i) => (hasLiveClip(x) ? { url: x.video_url || '', videoId: x.video_id || '', h264Urls: x.video_h264_urls || [], name: livePhotoGifFileName(base, i) } : null))
     .filter(Boolean);
 }
 
@@ -1163,7 +1261,7 @@ function openHistoryModal(type) {
 }
 
 /* ================= view result cache ================= */
-const VIEW_CACHE_KEY = 'dy-view-cache-v3';
+const VIEW_CACHE_KEY = 'dy-view-cache-v4';
 const VIEW_CACHE_TTL = 30 * 60 * 1000;
 function readViewCache() {
   try {
@@ -2802,7 +2900,8 @@ function openLightbox(url, videoUrl = '', videoId = '') {
       ev.stopPropagation();
       const idx = Math.max(0, (state.aweme?.images || []).findIndex((x) => x?.url === url && (x?.video_url === videoUrl || x?.video_id === videoId)));
       const vid = (state.aweme?.images || [])[idx]?.video_id || videoId;
-      downloadLiveGif(videoUrl, livePhotoGifFileName(awemeFileBase(state.aweme), idx), ev.currentTarget, vid);
+      const h264Urls = (state.aweme?.images || [])[idx]?.video_h264_urls || [];
+      downloadLiveGif(videoUrl, livePhotoGifFileName(awemeFileBase(state.aweme), idx), ev.currentTarget, vid, h264Urls);
     });
   }
   document.body.appendChild(box);
@@ -3010,7 +3109,7 @@ document.addEventListener('click', async (e) => {
   if (has('downloadGif')) {
     const liveIdx = ds.liveIndex !== undefined ? (state.aweme?.images || [])[Number(ds.liveIndex)] : null;
     const vid = liveIdx?.video_id || '';
-    downloadLiveGif(ds.downloadGif || liveIdx?.video_url || '', ds.name || 'live-photo.gif', el, vid);
+    downloadLiveGif(ds.downloadGif || liveIdx?.video_url || '', ds.name || 'live-photo.gif', el, vid, liveIdx?.video_h264_urls || []);
     return;
   }
   if (has('downloadAllGif')) {

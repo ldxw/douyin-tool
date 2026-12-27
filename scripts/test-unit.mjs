@@ -15,7 +15,8 @@ import {
   replaceConfigStrings, applySiteConfigToDocument,
 } from '../public/site-config-client.js';
 import { normalizeHotList } from '../src/lib/hot.js';
-import { pickTopicVideoId, HOT_PAGE_SHELL_BYTES, normalizeAweme } from '../src/lib/douyin.js';
+import { pickTopicVideoId, HOT_PAGE_SHELL_BYTES, normalizeAweme, pickLiveH264Urls } from '../src/lib/douyin.js';
+import { parseStsdCodecs, inspectMp4Codecs } from '../public/mp4-codec.js';
 
 test('host whitelist accepts only kuaishou properties', () => {
   for (const host of ['v.kuaishou.com', 'c.kuaishou.com', 'www.kuaishou.com', 'v.m.chenzhongtech.com', 'm.gifshow.com']) {
@@ -403,6 +404,10 @@ test('normalizeAweme keeps Live Photo video_url alongside static cover', () => {
           clip_type: 4,
           play_addr_h264: { uri: 'v2700fgi0000clip1h264', url_list: ['https://cdn.example.com/clip1-h264.mp4'] },
           play_addr: { uri: 'v2700fgi0000clip1', url_list: ['https://cdn.example.com/clip1.mp4'] },
+          bit_rate: [
+            { is_h265: 1, play_addr: { url_list: ['https://cdn.example.com/clip1-hevc.mp4'] } },
+            { is_h265: 0, is_bytevc1: 0, play_addr: { url_list: ['https://cdn.example.com/clip1-540p-h264.mp4'] } },
+          ],
         },
       },
       { url_list: ['https://cdn.example.com/cover2.jpg'], video: { download_addr: { uri: 'v2700fgi0000clip2', url_list: ['https://cdn.example.com/clip2.mp4'] } } },
@@ -414,12 +419,91 @@ test('normalizeAweme keeps Live Photo video_url alongside static cover', () => {
   assert.equal(a.images[0].url, 'https://cdn.example.com/cover0.jpg');
   assert.equal(a.images[0].video_url, '');
   assert.equal(a.images[0].video_id, '');
+  assert.deepEqual(a.images[0].video_h264_urls, []);
   assert.equal(a.images[1].video_url, 'https://cdn.example.com/clip1-h264.mp4');
   assert.equal(a.images[1].video_id, 'v2700fgi0000clip1h264');
+  assert.deepEqual(a.images[1].video_h264_urls, [
+    'https://cdn.example.com/clip1-h264.mp4',
+    'https://cdn.example.com/clip1-540p-h264.mp4',
+    'https://cdn.example.com/clip1.mp4',
+  ]);
   assert.equal(a.images[2].video_url, 'https://cdn.example.com/clip2.mp4');
   assert.equal(a.images[2].video_id, 'v2700fgi0000clip2');
+  assert.deepEqual(a.images[2].video_h264_urls, ['https://cdn.example.com/clip2.mp4']);
   assert.equal(a.images[3].video_url, '');
   assert.equal(a.images[3].video_id, '');
+  assert.deepEqual(a.images[3].video_h264_urls, []);
+});
+
+test('pickLiveH264Urls skips HEVC/ByteVC1 gears, dedupes and caps at 6 URLs', () => {
+  assert.deepEqual(pickLiveH264Urls(null), []);
+  assert.deepEqual(pickLiveH264Urls({ is_h265: 1, play_addr: { url_list: ['https://cdn.example.com/hevc.mp4'] }, download_addr: { is_h265: 1, url_list: ['https://cdn.example.com/dl-hevc.mp4'] } }), []);
+  const out = pickLiveH264Urls({
+    play_addr_h264: { is_h265: 0, url_list: ['https://cdn.example.com/a.mp4', 'notaurl', 'https://cdn.example.com/b.mp4'] },
+    bit_rate: [
+      { is_h265: 1, play_addr: { url_list: ['https://cdn.example.com/hevc1.mp4'] } },
+      { is_h265: 0, is_bytevc1: 1, play_addr: { url_list: ['https://cdn.example.com/bytevc1.mp4'] } },
+      { is_h265: 0, is_bytevc1: 0, play_addr: { url_list: ['https://cdn.example.com/b.mp4', 'https://cdn.example.com/c.mp4'] } },
+      { is_h265: 0, is_bytevc1: 0, play_addr: { url_list: ['https://cdn.example.com/d.mp4', 'https://cdn.example.com/e.mp4', 'https://cdn.example.com/f.mp4', 'https://cdn.example.com/g.mp4'] } },
+    ],
+    play_addr: { url_list: ['https://cdn.example.com/fallback.mp4'] },
+  });
+  assert.deepEqual(out, [
+    'https://cdn.example.com/a.mp4',
+    'https://cdn.example.com/b.mp4',
+    'https://cdn.example.com/c.mp4',
+    'https://cdn.example.com/d.mp4',
+    'https://cdn.example.com/e.mp4',
+    'https://cdn.example.com/f.mp4',
+  ]);
+});
+
+const mp4Box = (type, ...payload) => {
+  const body = Buffer.concat(payload);
+  const hdr = Buffer.alloc(8);
+  hdr.writeUInt32BE(body.length + 8, 0);
+  hdr.write(type, 4, 'ascii');
+  return Buffer.concat([hdr, body]);
+};
+const sampleEntry = (fmt) => {
+  const hdr = Buffer.alloc(16); // 8 bytes reserved/size-prefix zeros + format
+  hdr.write(fmt, 4, 'ascii');
+  return mp4Box(fmt, hdr);
+};
+const stsdBox = (...entries) => mp4Box('stsd', Buffer.alloc(8), ...entries); // version/flags + entry_count
+
+const stsdInMoov = (...entries) => {
+  let node = stsdBox(...entries);
+  for (const type of ['stbl', 'minf', 'mdia', 'trak', 'moov']) node = mp4Box(type, node);
+  return node;
+};
+
+test('inspectMp4Codecs parses stsd box tree and distinguishes H.264 from HEVC', () => {
+  const avcMp4 = Buffer.concat([mp4Box('ftyp', Buffer.from('isomavc1mp42', 'ascii')), stsdInMoov(sampleEntry('avc1'), sampleEntry('mp4a'))]);
+  assert.deepEqual(parseStsdCodecs(avcMp4), ['avc1', 'mp4a']);
+  const avcInfo = inspectMp4Codecs(avcMp4);
+  assert.equal(avcInfo.hasAvc, true);
+  assert.equal(avcInfo.conclusive, true);
+  assert.equal(avcInfo.likelyUnsupported, false);
+
+  for (const fmt of ['hvc1', 'hev1']) {
+    const hevcMp4 = stsdInMoov(sampleEntry(fmt), sampleEntry('mp4a'));
+    const info = inspectMp4Codecs(hevcMp4);
+    assert.equal(info.hasAvc, false);
+    assert.equal(info.hasHevc, true);
+    assert.equal(info.likelyUnsupported, true, fmt);
+  }
+
+  // ftyp brand 里带 avc1 字样，但没有 stsd 视频轨：不能据此判定为 H.264 或 HEVC。
+  const brandsOnly = mp4Box('ftyp', Buffer.from('isomavc1hvc1', 'ascii'));
+  assert.equal(inspectMp4Codecs(brandsOnly).conclusive, false);
+  assert.equal(inspectMp4Codecs(brandsOnly).likelyUnsupported, false);
+
+  // 截断的 moov / 垃圾输入：不抛异常，conclusive=false。
+  for (const bad of [avcMp4.subarray(0, 40), new Uint8Array([0, 0, 0, 1, 109, 111, 111, 118]), null, new Uint8Array(0)]) {
+    const info = inspectMp4Codecs(bad);
+    assert.equal(info.likelyUnsupported, false);
+  }
 });
 
 test('hot page shell threshold stays well under a real SSR page', () => {

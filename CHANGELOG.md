@@ -1,5 +1,16 @@
 # 更新日志
 
+## 1.12.5 — 2026-12-27
+
+**修复安卓 Edge 等浏览器实况转 GIF 报「片段编码不被当前浏览器支持（错误码 4）」**
+
+- 根因：实况片段常见为 HEVC（H.265）编码，`play_addr` / `download_addr` 与 `play_addr_h264` 常共用同一 `uri`，仅按 `uri` 重签 `iesdouyin play` 拿到的仍是同一编码文件；同时部分移动浏览器对 `blob:` 媒体管道的兼容性差于直连 `https:` 流，下载完成换源重下后仍在 `<video>` 阶段报错误码 4。
+- `normalizeAweme` 新增每张实况的 `video_h264_urls`（`pickLiveH264Urls`）：优先收集 `play_addr_h264` 与 `bit_rate` 中明确标记非 H.265 / 非 ByteVC1 档位的直链，排除 HEVC 源；作品接口缓存键升至 `aweme:v4`，前端结果缓存升至 `dy-view-cache-v4`。
+- 新增 `public/mp4-codec.js`：纯 JS 解析 MP4 box 树定位 `stsd` sample entry，读取真实视频编码 fourcc（`avc1`/`avc3` 与 `hvc1`/`hev1`），不再靠字节搜索（避免 `ftyp` brand 误判与大 `moov` 漏判）。已下载 Blob 预检明确为非 H.264 时直接跳过必败解码进入换源；候选流下载前也先做 Range 预检。
+- 换源策略改为多候选流式直连：优先用非 H.265 档 CDN 直链（自带 `Access-Control-Allow-Origin: *`），以 `<video crossorigin="anonymous">` 直接流式拉流抽帧，绕开 `blob:` 解码路径；再补充 `540p` / `360p` / `720p` 重签转码流。只有取消任务才中断重试，单个候选失败会继续尝试后续候选，并给出明确兜底提示。
+- `<video>` 的 `error` 监听覆盖 `loadeddata` 初始加载与整个抽帧过程（含 `requestVideoFrameCallback` 与 seek 分支），解码中途失败立即按可换源错误处理，不再干等超时。
+- 资源版本号统一升到 `1.12.5`。
+
 ## 1.12.4 — 2026-12-27
 
 **页脚显示版本号，「上游项目」改名为「原项目」**

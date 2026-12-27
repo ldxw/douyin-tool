@@ -58,6 +58,12 @@
       ]
     },
     {
+      "source": "/mp4-codec.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=300" }
+      ]
+    },
+    {
       "source": "/theme.js",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=3600" }
