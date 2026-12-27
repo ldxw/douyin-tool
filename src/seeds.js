@@ -4,27 +4,27 @@
 export const SEEDS = [
   {
     "id": "seed0",
-    "ttwid": "1%7CDaMdn1AvN0-hsUI7Q7cyWFznVoej-hFWU7qLNPmL1Oc%7C1797852212%7C1c2295d39b7809cbed43ddd83b60a690f08c33e025994094d4df6d7090ff3e65",
-    "uifid": "599531c2d0c6d0ef0aa9c3ee38b4d46f988bdec21e42bd2919803ff63c227dd100d5a17e99e578a72a547aeab3c5e14033b7b0f9a39f07ea3378b8305b194eb2591ad3f91db42765448258d9e3a1fb39",
-    "svwebid": "verify_",
-    "webid": "7721716393905849856",
-    "created": 1797852215
+    "ttwid": "1%7C5QTGc2oGutct--VM7bf0I8hgSXEs3-YXPnZAPLOJ81o%7C1798339288%7C5c7332bf749735b48e65c2832a199081a2de323470372dd571c42a7e4cae1e0a",
+    "uifid": "599531c2d0c6d0ef0aa9c3ee38b4d46f988bdec21e42bd2919803ff63c227dd12db45e198956b100e9ed189be084a5e9685d563774827405c44c4416901c5c305b0b1bbd96fd302efe1a148a76304df6",
+    "svwebid": "verify_my58s6dp_9IQnTokk_yS63_4n2N_BTHj_dgbRwIYaKoX9",
+    "webid": "7723808381543007763",
+    "created": 1798339292
   },
   {
     "id": "seed1",
-    "ttwid": "1%7CPqNlOuzkSkQSUEpD3BqLRevDjJSbiSLvXWSvp_-xKrc%7C1797852216%7C75d7e1bf5d510b589375622c15fc6b3b10325ea95f03bf6a03f52ae61d3be2fd",
-    "uifid": "599531c2d0c6d0ef0aa9c3ee38b4d46f988bdec21e42bd2919803ff63c227dd100d5a17e99e578a72a547aeab3c5e1400b47cf02c2ad4d3cfc42eaa247fb2d22b82b772532dcac09906d005682994a5d",
-    "svwebid": "verify_",
-    "webid": "7721716425497069082",
-    "created": 1797852220
+    "ttwid": "1%7CMoJ5Y7DDX3bNpC1H00IzBxsBcqBW7P4U8lHU1nGz5JM%7C1798339293%7C4d749fee51b474011fcf94d3c40bfcc82d5b03ad2ded49fba20d75a0bb19fa3b",
+    "uifid": "599531c2d0c6d0ef0aa9c3ee38b4d46f988bdec21e42bd2919803ff63c227dd12db45e198956b100e9ed189be084a5e9fe328eec1cbcd7e9afcde74ec82949aedb6303136a7d0b9ab673ad95b5bb049f",
+    "svwebid": "verify_my58s9ik_GeNgsuKv_bmZz_4CKJ_9Qiv_Qzzdch84JAeC",
+    "webid": "7723808414115677705",
+    "created": 1798339296
   },
   {
     "id": "seed2",
-    "ttwid": "1%7CmnpBcQ_sjdxJz321KbHZH5biZx8dQgrYdzP_07tOMnU%7C1797852221%7Cd7572ccdb880385dc3589f1ba057d169caf413af8b5a0f3fa33997d9c118c180",
-    "uifid": "599531c2d0c6d0ef0aa9c3ee38b4d46f988bdec21e42bd2919803ff63c227dd100d5a17e99e578a72a547aeab3c5e140541cbf8ebd4aef41e53132d53690ca43d35a5611aaab982de8a18b7b12538e75",
-    "svwebid": "verify_",
-    "webid": "7721716431063434767",
-    "created": 1797852224
+    "ttwid": "1%7CK245uF7l5F8R_98tnvK-5OnL-13zzcjfSxX4xShA7QI%7C1798339297%7C1587818dffd0e622f4f55cfb6dfa017ba56a7de6ce42d07a0044705f2570440a",
+    "uifid": "599531c2d0c6d0ef0aa9c3ee38b4d46f988bdec21e42bd2919803ff63c227dd12db45e198956b100e9ed189be084a5e95c2ddaacda7d20c0371251aa0d1ba751d25d729ecc686a3ccd49d48d5597e93a",
+    "svwebid": "verify_my58scmg_XwPJCuNv_ifQt_4RJJ_9kw0_Nu6OIHLCHidi",
+    "webid": "7723808421463688730",
+    "created": 1798339300
   }
 ];
 
@@ -53,7 +53,7 @@ export const DEVICE = {
 // 热榜「话题 → 代表作品」要用的一对反爬凭证；只用来看公开热点页，不含账号。
 // 过期后热点页会退回空壳，站点自动降级为跳原站；用 scripts/mint-seeds.mjs 重新铸。
 export const HOT_AC = {
-  "nonce": "06b290c3d009f979393bb",
-  "signature": "_02B4Z6wo00f01ZHkWfAAAIDCzDgRrIZhITmR1H1AAA9R1d",
-  "created": 1797852224
+  "nonce": "06b307ae100ddfa3bbafc",
+  "signature": "_02B4Z6wo00f01sUhI1wAAIDBmP1rAeFieWrFEQfAANqF38",
+  "created": 1798339300
 };
