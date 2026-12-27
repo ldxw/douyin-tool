@@ -1,10 +1,10 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.12.2';
-import { buildZipBlob, crc32 } from './zip.js?v=1.12.2';
+} from './site-config-client.js?v=1.12.3';
+import { buildZipBlob, crc32 } from './zip.js?v=1.12.3';
 
-const APP_VERSION = '1.12.2';
+const APP_VERSION = '1.12.3';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -683,7 +683,16 @@ async function extractVideoFrames(blob, job, onFrac) {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('视频加载超时')), 20000);
       video.onloadeddata = () => { clearTimeout(timer); resolve(); };
-      video.onerror = () => { clearTimeout(timer); reject(new Error('视频解码失败')); };
+      video.onerror = () => {
+        clearTimeout(timer);
+        const code = video.error?.code || 0;
+        const text = code === 4 ? '片段编码不被当前浏览器支持'
+          : code === 3 ? '视频数据损坏或解码失败'
+            : code === 2 ? '视频读取网络错误' : '视频解码失败';
+        const err = new Error(`${text}${code ? `（错误码 ${code}）` : ''}`);
+        err.decodeFailed = code === 3 || code === 4;
+        reject(err);
+      };
     });
     if (job.canceled) throw new DOMException('canceled', 'AbortError');
     const vw = video.videoWidth || 480;
@@ -717,7 +726,9 @@ async function extractVideoFrames(blob, job, onFrac) {
         const onEnded = () => {
           if (settled) return;
           if (nextIdx === 0) {
-            settle(reject, new Error('视频未解码出画面'));
+            const err = new Error('视频未解码出画面');
+            err.decodeFailed = true;
+            settle(reject, err);
             return;
           }
           while (nextIdx < count) { grab(); nextIdx += 1; }
@@ -818,16 +829,34 @@ function encodeGifInWorker({ frames, delays, width, height }, job, onFrac) {
   });
 }
 
-async function mp4BlobToGifBytes(blob, job, label, fromPct, spanPct) {
-  const sample = await extractVideoFrames(blob, job, (p) => {
-    paintGifJob(job, fromPct + p * spanPct * 0.45, `${label} · 抽帧中`);
-  });
-  paintGifJob(job, fromPct + spanPct * 0.45, `${label} · 合成 GIF…`);
-  const bytes = await encodeGifInWorker(sample, job, (p) => {
-    paintGifJob(job, fromPct + (0.45 + p * 0.55) * spanPct, `${label} · 合成 GIF ${Math.round(p * 100)}%`);
-  });
-  if (!bytes.length) throw new Error('GIF 为空');
-  return bytes;
+async function mp4BlobToGifBytes(blob, job, label, fromPct, spanPct, item = null) {
+  const encode = async (b) => {
+    const sample = await extractVideoFrames(b, job, (p) => {
+      paintGifJob(job, fromPct + p * spanPct * 0.45, `${label} · 抽帧中`);
+    });
+    paintGifJob(job, fromPct + spanPct * 0.45, `${label} · 合成 GIF…`);
+    const bytes = await encodeGifInWorker(sample, job, (p) => {
+      paintGifJob(job, fromPct + (0.45 + p * 0.55) * spanPct, `${label} · 合成 GIF ${Math.round(p * 100)}%`);
+    });
+    if (!bytes.length) throw new Error('GIF 为空');
+    return bytes;
+  };
+  try {
+    return await encode(blob);
+  } catch (err) {
+    const canRetry = item?.videoId && !job.canceled && !job.controller.signal.aborted
+      && (err?.decodeFailed || err?.name === 'NotSupportedError');
+    if (!canRetry) throw err;
+    // play_addr_h264 may fall back to H.265 when h264 is absent; re-sign via
+    // iesdouyin play which serves a transcodable H.264 stream.
+    paintGifJob(job, fromPct, `${label} · 换兼容源重试…`);
+    const freshUrl = await resolveLiveClipUrl(item.videoId, '');
+    const freshBlob = await fetchLiveClipBlob(job, { url: freshUrl, videoId: '' }, `${label} · 重新下载实况…`, (r, t) => {
+      const frac = t ? r / t : 0;
+      paintGifJob(job, fromPct + frac * spanPct * 0.12, `${label} · 重新下载实况 ${fmtBytes(r)}`);
+    });
+    return encode(freshBlob);
+  }
 }
 
 // Live Photo clip URLs on Douyin CDN expire after ~1 hour (403 afterwards).
@@ -855,17 +884,22 @@ async function fetchLiveClipBlob(job, item, label, onProgress) {
   const retryLabel = label.includes('下载实况') ? label.replace('下载实况', '重新下载实况') : `${label}（重试）`;
   // Try the original play_addr_h264 link first (saves /api/video-url quota);
   // if it expired (403) or failed and we have video_id, re-sign a fresh one.
+  const fetchValid = async (u, l) => {
+    const b = await dlFetch(job, u, l, progress);
+    if (/text\/html|application\/json/i.test(b.type)) throw new Error(`片段响应异常（${b.type}）`);
+    return b;
+  };
   if (itemObj.url) {
     let firstErr;
     try {
-      return await dlFetch(job, itemObj.url, label, progress);
+      return await fetchValid(itemObj.url, label);
     } catch (err) {
       if (job.canceled || !itemObj.videoId) throw err;
       firstErr = err;
     }
     try {
       const fresh = await resolveLiveClipUrl(itemObj.videoId, '');
-      if (fresh && fresh !== itemObj.url) return await dlFetch(job, fresh, retryLabel, progress);
+      if (fresh && fresh !== itemObj.url) return await fetchValid(fresh, retryLabel);
     } catch (err2) {
       if (job.canceled) throw err2;
       throw new Error(`${firstErr?.message || '直连失败'}，重签也失败：${err2?.message || '未知错误'}`);
@@ -875,7 +909,7 @@ async function fetchLiveClipBlob(job, item, label, onProgress) {
   if (!itemObj.videoId) throw new Error('没有可用的实况地址');
   const fresh = await resolveLiveClipUrl(itemObj.videoId, '');
   if (!fresh) throw new Error('未获取到实况直链');
-  return dlFetch(job, fresh, label, progress);
+  return fetchValid(fresh, label);
 }
 
 async function downloadLiveGif(url, filename, btn = null, videoId = '') {
@@ -889,7 +923,7 @@ async function downloadLiveGif(url, filename, btn = null, videoId = '') {
       const frac = total ? received / total : 0;
       paintGifJob(job, frac * 35, `下载实况片段 · ${fmtBytes(received)}${total ? ` / ${fmtBytes(total)}` : ''}`);
     });
-    const bytes = await mp4BlobToGifBytes(blob, job, '正在转换', 35, 65);
+    const bytes = await mp4BlobToGifBytes(blob, job, '正在转换', 35, 65, { url, videoId });
     if (job.canceled) throw new DOMException('canceled', 'AbortError');
     dlSaveBlob(new Blob([bytes], { type: 'image/gif' }), target);
     dlDropJob(job, { message: `已保存 GIF（${fmtBytes(bytes.length)}）`, delay: 1800 });
@@ -932,7 +966,7 @@ async function downloadLiveGifMany(items, baseName = 'live-gif', btn = null) {
         const blob = await fetchLiveClipBlob(job, list[i], `${label} · 下载实况…`, (r, t) => {
           paintGifJob(job, basePct + (t ? r / t : 0) * span * 0.35, `${label} · 下载实况 ${fmtBytes(r)}`);
         });
-        const bytes = await mp4BlobToGifBytes(blob, job, label, basePct, span);
+        const bytes = await mp4BlobToGifBytes(blob, job, label, basePct, span, list[i]);
         entries.push({ name: list[i].name || `${i + 1}.gif`, chunks: [bytes], size: bytes.length, crc: crc32(bytes) });
         done += 1;
       } catch (err) {

@@ -1,5 +1,15 @@
 # 更新日志
 
+## 1.12.3 — 2026-12-27
+
+**修复部分实况单独转 GIF 报「视频解码失败」，解码失败自动换源重试**
+
+- 根因：转 GIF 拉流优先用作品自带的 `video_url` 原链直连（`play_addr_h264` 缺失时会回退到 `play_addr` / `download_addr`，部分片段可能是 H.265/HEVC），部分手机浏览器 `<video>` 不支持解码该编码，导致下载完成后在 35% 处报「视频解码失败」；而灯箱预览走 `iesdouyin` play 接口（302 到转码后的 H.264），所以出现「预览能播、转 GIF 失败」。
+- `mp4BlobToGifBytes` 新增解码失败自动换源：单张与批量转 GIF 首次抽帧遇到 `<video>` 解码错误（`MEDIA_ERR_SRC_NOT_SUPPORTED` / `MEDIA_ERR_DECODE` 或 `NotSupportedError`）且存在 `video_id` 时，自动通过 `/api/video-url` 重签 `iesdouyin` play 兼容 H.264 源重新下载并转码；进度条显示「换兼容源重试」。
+- `<video>` 报错按 `MediaError.code` 区分提示（4 编码不被支持、3 数据损坏、2 网络错误）并附错误码，不再统一显示「视频解码失败」。
+- `fetchLiveClipBlob` 增加 `content-type` 兜底校验：CDN 返回 HTTP 200 但内容其实是 `text/html` 错误页或 JSON 时视为直连失败并触发重签回退。
+- 资源版本号统一升到 `1.12.3`。
+
 ## 1.12.2 — 2026-12-27
 
 **修复实况转 GIF 误报取消 / 批量全部失败，并透出真实失败原因**
