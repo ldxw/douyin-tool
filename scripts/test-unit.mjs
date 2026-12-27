@@ -20,7 +20,7 @@ import { isBilibiliHost, extractBilibiliUrl, parseBilibiliUrl } from '../src/lib
 import { isXiaohongshuHost, extractXiaohongshuUrl, parseXiaohongshuUrl } from '../src/lib/xiaohongshu.js';
 import { isWeiboHost, extractWeiboUrl, parseWeiboUrl } from '../src/lib/weibo.js';
 import { isXiguaHost, extractXiguaUrl, parseXiguaUrl, extractXiguaId } from '../src/lib/toutiao.js';
-import { isPipigxHost, extractPipigxUrl, parsePipigxUrl } from '../src/lib/pipigx.js';
+import { isPipigxHost, extractPipigxUrl, parsePipigxUrl, buildPipigxQualities } from '../src/lib/pipigx.js';
 import { isPipixiaHost, extractPipixiaUrl, parsePipixiaUrl } from '../src/lib/pipixia.js';
 import { isZuiyouHost, extractZuiyouUrl, parseZuiyouUrl } from '../src/lib/zuiyou.js';
 import { isJimengHost, extractJimengUrl, parseJimengUrl } from '../src/lib/jimeng.js';
@@ -122,6 +122,17 @@ test('pipigx / pipixia / zuiyou extractors and URL parsers', () => {
   assert.equal(parsePipigxUrl('https://h5.ippzone.com/pp/post/710734416345')?.id, '710734416345');
   assert.equal(parsePipigxUrl('https://h5.pipigx.com/pp/user/123456'), null);
   assert.equal(parsePipigxUrl('https://pipigx.com.evil.dev/pp/post/905853439414'), null);
+
+  const qs = buildPipigxQualities({
+    urlsrc: 'http://video03.szsttkj.com/zyvqwz/a',
+    qualities: [{ resolution: 540, urls: [
+      { url: 'http://video03.szsttkj.com/zyvqwz/a' },
+      { url: 'http://video01.szsttkj.com/zyvqwz/a' },
+      { url: 'http://xlal-ppvideo.szsttkj.com/zyvqwz/a' },
+    ] }],
+  });
+  assert.equal(qs.length, 2);
+  assert.equal(qs[0].url, 'https://xlal-ppvideo.szsttkj.com/zyvqwz/a');
 
   assert.equal(extractPipixiaUrl('【皮皮虾】https://h5.pipix.com/ppx/item/6863294377570081027。快看'), 'https://h5.pipix.com/ppx/item/6863294377570081027');
   assert.equal(parsePipixiaUrl('https://h5.pipix.com/item/6863294377570081027?app_id=1319')?.id, '6863294377570081027');

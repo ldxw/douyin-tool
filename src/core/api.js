@@ -218,6 +218,18 @@ function mediaReferer(hostname) {
   return 'https://www.ixigua.com/';
 }
 
+// Alternate CDN hosts serving identical paths, tried in order when a node times out.
+function cdnFallbackUrls(u) {
+  if (!hostMatches(u.hostname, ['szsttkj.com'])) return [u.toString()];
+  const hosts = [u.hostname, 'xlal-ppvideo.szsttkj.com', 'video03.szsttkj.com', 'video01.szsttkj.com'];
+  const unique = [...new Set(hosts)];
+  return unique.map((h) => {
+    const copy = new URL(u.toString());
+    copy.hostname = h;
+    return copy.toString();
+  });
+}
+
 async function proxyMedia(request) {
   let current = (new URL(request.url)).searchParams.get('url') || '';
   for (let hop = 0; hop < 8; hop++) {
@@ -227,23 +239,45 @@ async function proxyMedia(request) {
     if (!hostMatches(u.hostname, MEDIA_PROXY_HOSTS)) return json({ error: '不支持代理该域名', code: 'BAD_INPUT' }, 400);
 
     const isZuiyouCdn = hostMatches(u.hostname, ['izuiyou.com', 'xiaochuankeji.cn']);
-    const headers = { 'user-agent': isZuiyouCdn ? MOBILE_UA : BROWSER_UA, Referer: mediaReferer(u.hostname) };
+    const candidates = cdnFallbackUrls(u);
+    // Bound only time-to-headers. A persistent AbortSignal.timeout would also abort the
+    // response body mid-download once the timer fires.
+    const headerTimeoutMs = hostMatches(u.hostname, ['szsttkj.com']) ? 8000 : (isZuiyouCdn ? 25000 : 15000);
     const range = request.headers.get('range');
-    if (range) headers.Range = range;
     const ifRange = request.headers.get('if-range');
-    if (ifRange) headers['If-Range'] = ifRange;
 
-    let upstream;
-    try {
-      upstream = await fetch(u.toString(), {
-        method: request.method === 'HEAD' ? 'HEAD' : 'GET',
-        redirect: 'manual',
-        headers,
-        signal: AbortSignal.timeout(isZuiyouCdn ? 25000 : 15000),
-      });
-    } catch {
-      return json({ error: '媒体源连接超时', code: 'UPSTREAM_TIMEOUT' }, 504);
+    let upstream = null;
+    for (const candidate of candidates) {
+      const cu = new URL(candidate);
+      const headers = {
+        'user-agent': isZuiyouCdn ? MOBILE_UA : BROWSER_UA,
+        Referer: mediaReferer(cu.hostname),
+      };
+      if (range) headers.Range = range;
+      if (ifRange) headers['If-Range'] = ifRange;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), headerTimeoutMs);
+      try {
+        const res = await fetch(candidate, {
+          method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+          redirect: 'manual',
+          headers,
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (res.status === 502 || res.status === 503 || res.status === 504) {
+          await res.body?.cancel().catch(() => {});
+          upstream = res;
+          continue;
+        }
+        upstream = res;
+        break;
+      } catch {
+        clearTimeout(timer);
+        upstream = null;
+      }
     }
+    if (!upstream) return json({ error: '媒体源连接超时', code: 'UPSTREAM_TIMEOUT' }, 504);
 
     if (upstream.status >= 300 && upstream.status < 400) {
       const loc = upstream.headers.get('location');

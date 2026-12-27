@@ -86,7 +86,7 @@ function pickImgUrl(entry) {
   return { url: '', width: 0, height: 0 };
 }
 
-function buildQualities(v) {
+export function buildPipigxQualities(v) {
   const out = [];
   const seen = new Set();
   const push = (raw, res) => {
@@ -100,8 +100,13 @@ function buildQualities(v) {
   };
   const list = Array.isArray(v?.qualities) ? v.qualities : [];
   for (const q of list) {
-    const arr = Array.isArray(q?.urls) ? q.urls : [];
-    push(arr[0]?.url || arr[0], q?.resolution);
+    const arr = (Array.isArray(q?.urls) ? q.urls : [])
+      .map((x) => (typeof x === 'string' ? x : x?.url))
+      .filter(Boolean)
+      // xlal-ppvideo is backed by Aliyun CDN and reaches overseas users far more reliably
+      // than video01/video03; the media proxy falls back to the others if this host fails.
+      .sort((a, b) => Number(b.includes('xlal-ppvideo.')) - Number(a.includes('xlal-ppvideo.')));
+    push(arr[0], q?.resolution);
   }
   push(v?.urlsrc || v?.url, 540);
   out.sort((a, b) => b.resolution - a.resolution);
@@ -146,7 +151,7 @@ function normalizePost(post, user) {
   };
 
   if (v) {
-    const qualities = buildQualities(v);
+    const qualities = buildPipigxQualities(v);
     if (!qualities.length) throw new DouyinError('皮皮搞笑视频地址获取失败，请稍后重试', 'UPSTREAM', 502);
     const width = base.cover.width || 540;
     const height = base.cover.height || 960;
