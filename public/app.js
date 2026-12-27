@@ -1,10 +1,10 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.12.3';
-import { buildZipBlob, crc32 } from './zip.js?v=1.12.3';
+} from './site-config-client.js?v=1.12.4';
+import { buildZipBlob, crc32 } from './zip.js?v=1.12.4';
 
-const APP_VERSION = '1.12.3';
+const APP_VERSION = '1.12.4';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -47,6 +47,8 @@ const state = {
 const SITE_CONFIG = mergeSiteConfig({ ...DEFAULT_CLIENT_SITE_CONFIG }, null);
 
 async function loadSiteConfig() {
+  const footerVersion = $('#footer-version');
+  if (footerVersion) footerVersion.textContent = `v${APP_VERSION}`;
   try {
     const cfg = await api('/api/site-config', { timeout: 8000 });
     if (cfg && typeof cfg === 'object') {

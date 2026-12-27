@@ -1,4 +1,4 @@
-import { encodeGif } from './gif.js?v=1.12.3';
+import { encodeGif } from './gif.js?v=1.12.4';
 
 self.onmessage = (ev) => {
   const { id, frames, width, height, delays } = ev.data || {};

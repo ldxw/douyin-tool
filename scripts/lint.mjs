@@ -45,6 +45,8 @@ if (!stamped.length) problems.push('index.html has no ?v= asset stamp');
 for (const version of new Set(stamped)) {
   if (version !== pkg.version) problems.push(`index.html stamps ${version}, package.json says ${pkg.version}`);
 }
+const footerVersion = html.match(/id="footer-version">([^<]*)</)?.[1];
+if (footerVersion !== `v${pkg.version}`) problems.push(`index.html footer-version is "${footerVersion}", expected "v${pkg.version}"`);
 
 // Releases pull their notes straight from CHANGELOG.md for pkg.version.
 const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');
