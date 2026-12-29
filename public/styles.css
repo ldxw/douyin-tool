@@ -699,6 +699,7 @@ svg { display: block; }
 .modal-item .mi-sub { font-size: 10.5px; color: var(--muted); }
 .modal-item .btn { flex-shrink: 0; }
 .modal-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.modal-actions.top-actions { margin: 0 0 14px; }
 
 .lightbox { position: fixed; inset: 0; z-index: 220; display: grid; place-items: center; background: rgba(4,5,8,.9); padding: 16px; }
 .lightbox img { max-width: 100%; max-height: 90vh; object-fit: contain; border-radius: 10px; }

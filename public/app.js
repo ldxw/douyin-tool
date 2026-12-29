@@ -1,10 +1,10 @@
 /* Front-end SPA — no framework, no build step. Branding comes from runtime site config. */
 import {
   DEFAULT_CLIENT_SITE_CONFIG, mergeSiteConfig, applySiteConfigToDocument,
-} from './site-config-client.js?v=1.16.1';
-import { buildZipBlob, crc32 } from './zip.js?v=1.16.1';
+} from './site-config-client.js?v=1.16.2';
+import { buildZipBlob, crc32 } from './zip.js?v=1.16.2';
 
-const APP_VERSION = '1.16.1';
+const APP_VERSION = '1.16.2';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -1445,7 +1445,6 @@ function renderAweme(a) {
       <button class="btn ghost" type="button" data-copy-url="${esc(musicAudioUrl(a))}">${ICON.link} 复制音频直链</button>`
     : isImages
       ? `<button class="btn primary" type="button" data-open-all-images>${ICON.download} 下载全部 ${nImages} 张</button>
-        <button class="btn ghost" type="button" data-download-all-zip>${ICON.download} 打包静态图 ZIP</button>
         ${liveCount ? `<button class="btn primary live-btn" type="button" data-download-all-live title="实况动态片段（MP4）打包下载">${ICON.video} 打包实况视频 ZIP（${liveCount}）</button>` : ''}`
       : qualityMenuHtml(a)}
     <button class="btn ghost" type="button" data-open-cover>${ICON.image} 封面</button>
@@ -2559,7 +2558,12 @@ function showImageList(urls, title = '图片直链') {
   const liveCount = (state.aweme?.images || []).filter(hasLiveClip).length;
   openModal(`
     <h2 class="modal-title">${esc(title)} · ${urls.length} 张</h2>
-    <p class="modal-sub">${liveCount ? `这里是静态封面图；要下载动态效果，请点下方「打包实况视频 ZIP」或在图片上点实况视频按钮。` : '逐张下载会经过本机浏览器；批量下载若被拦截，请逐张点击，或改用「打包下载 ZIP」。'}</p>
+    <p class="modal-sub">${liveCount ? `这里是静态封面图；要下载动态效果，请点上方「打包实况视频 ZIP」或在图片上点实况视频按钮。` : '逐张下载会经过本机浏览器；批量下载若被拦截，请逐张点击，或用上方「打包静态图 ZIP」。'}</p>
+    <div class="modal-actions top-actions">
+      <button class="btn primary" type="button" data-download-image-list>${ICON.download} 打包静态图 ZIP</button>
+      ${liveCount ? `<button class="btn primary live-btn" type="button" data-download-all-live>${ICON.video} 打包实况视频 ZIP（${liveCount}）</button>` : ''}
+      <button class="btn ghost" type="button" data-copy-image-list>${ICON.copy} 复制全部链接</button>
+    </div>
     <div class="modal-list image-list">
       ${urls.map((u, i) => `<div class="modal-item">
         <img src="${esc(proxiedMediaUrl(state.aweme, u))}" alt="第 ${i + 1} 张" loading="lazy" referrerpolicy="no-referrer" data-fallback="${FALLBACK_COVER}">
@@ -2567,11 +2571,6 @@ function showImageList(urls, title = '图片直链') {
         <button class="btn ghost small" type="button" data-download-url="${esc(proxiedMediaUrl(state.aweme, u))}" data-name="${esc(imageFileName(base, u, i))}">${ICON.download} 下载</button>
         <button class="btn ghost small" type="button" data-copy-url="${esc(u)}">${ICON.copy}</button>
       </div>`).join('')}
-    </div>
-    <div class="modal-actions">
-      <button class="btn primary" type="button" data-download-image-list>${ICON.download} 打包静态图 ZIP</button>
-      ${liveCount ? `<button class="btn primary live-btn" type="button" data-download-all-live>${ICON.video} 打包实况视频 ZIP（${liveCount}）</button>` : ''}
-      <button class="btn ghost" type="button" data-copy-image-list>${ICON.copy} 复制全部链接</button>
     </div>`);
 }
 
@@ -2627,7 +2626,7 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-select-post],[data-open-post],[data-download-quality],[data-open-url],[data-live-mp4],[data-download-url],[data-download-image-list],[data-copy-url],[data-menu-toggle],[data-load-replies],[data-load-more-replies],[data-load-more-comments],[data-refresh-comments],[data-retry-parse],[data-retry-user],[data-retry-live],[data-select-all],[data-filter],[data-refresh-posts],[data-load-more-posts],[data-batch-clear],[data-batch-links],[data-batch-export],[data-open-batch],[data-copy-batch],[data-batch-open-all],[data-batch-copy-all],[data-batch-export-modal],[data-go-live],[data-play-live],[data-stream-quality],[data-copy-stream],[data-dm-filter],[data-close-modal],[data-close-lightbox],[data-lightbox],[data-example],[data-user-example],[data-live-example],[data-history-open],[data-history-all],[data-history-clear],[data-history-remove],[data-history-clear-modal],[data-open-all-images],[data-download-all-zip],[data-download-all-live],[data-jump-download],[data-toggle-sign],[data-open-cover],[data-open-audio],[data-copy-image-list]');
+  const el = e.target.closest('[data-select-post],[data-open-post],[data-download-quality],[data-open-url],[data-live-mp4],[data-download-url],[data-download-image-list],[data-copy-url],[data-menu-toggle],[data-load-replies],[data-load-more-replies],[data-load-more-comments],[data-refresh-comments],[data-retry-parse],[data-retry-user],[data-retry-live],[data-select-all],[data-filter],[data-refresh-posts],[data-load-more-posts],[data-batch-clear],[data-batch-links],[data-batch-export],[data-open-batch],[data-copy-batch],[data-batch-open-all],[data-batch-copy-all],[data-batch-export-modal],[data-go-live],[data-play-live],[data-stream-quality],[data-copy-stream],[data-dm-filter],[data-close-modal],[data-close-lightbox],[data-lightbox],[data-example],[data-user-example],[data-live-example],[data-history-open],[data-history-all],[data-history-clear],[data-history-remove],[data-history-clear-modal],[data-open-all-images],[data-download-all-live],[data-jump-download],[data-toggle-sign],[data-open-cover],[data-open-audio],[data-copy-image-list]');
   if (!el) return;
   const ds = el.dataset;
   const has = (k) => ds[k] !== undefined;
@@ -2704,12 +2703,6 @@ document.addEventListener('click', async (e) => {
     const urls = (state.aweme?.images || []).map((x) => x.url).filter(Boolean);
     if (urls.length === 1) openDirect(proxiedMediaUrl(state.aweme, urls[0]), imageFileName(awemeFileBase(state.aweme), urls[0], 0), el);
     else if (urls.length) showImageList(urls, '下载全部图片');
-    return;
-  }
-  if (has('downloadAllZip')) {
-    const base = awemeFileBase(state.aweme);
-    const items = (state.aweme?.images || []).filter((x) => x.url).map((x, i) => ({ url: proxiedMediaUrl(state.aweme, x.url), name: imageFileName(base, x.url, i) }));
-    if (items.length) downloadMany(items, base, el);
     return;
   }
   if (ds.liveMp4 !== undefined) {
